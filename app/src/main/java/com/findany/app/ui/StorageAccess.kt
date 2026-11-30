@@ -23,11 +23,7 @@ internal class StorageAccess(
         ActivityResultContracts.RequestPermission(),
     ) { onChanged(hasAccess()) }
 
-    fun hasAccess(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        activity.checkSelfPermission(readPermission) == PackageManager.PERMISSION_GRANTED
-    }
+    fun hasAccess(): Boolean = hasStorageAccess(activity)
 
     fun request() {
         val appUri = "package:${activity.packageName}".toUri()
@@ -62,4 +58,10 @@ internal class StorageAccess(
         }
         Toast.makeText(activity, R.string.permission_settings_unavailable, Toast.LENGTH_SHORT).show()
     }
+}
+
+internal fun hasStorageAccess(context: Context): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    Environment.isExternalStorageManager()
+} else {
+    context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }

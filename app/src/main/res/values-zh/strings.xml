@@ -26,7 +26,7 @@
     <plurals name="picker_confirm">
         <item quantity="other">确定（已选 %1$d 个）</item>
     </plurals>
-    <string name="search_placeholder">搜索文件名或粘贴路径</string>
+    <string name="search_placeholder">搜索文件名、拼音或路径</string>
     <string name="search_paste">粘贴路径</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_paste_invalid">剪贴板中没有存储路径。</string>
@@ -61,4 +61,20 @@
     <string name="file_detail_type">类型</string>
     <string name="file_detail_size">大小</string>
     <string name="file_detail_modified">修改时间</string>
+    <string name="documents_recent">最近文件</string>
+    <string name="documents_wechat">微信保存</string>
+    <string name="documents_downloads">下载</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_back">返回搜索</string>
+    <string name="settings_index">文件索引</string>
+    <string name="settings_last_scan">上次扫描</string>
+    <string name="settings_never_scanned">尚未完成扫描</string>
+    <string name="settings_rebuild">全量重建索引</string>
+    <string name="settings_ignored">忽略目录</string>
+    <string name="settings_add_ignored">添加忽略目录</string>
+    <string name="settings_remove_ignored">取消忽略 %1$s</string>
+    <string name="settings_remove_bookmark">移除书签 %1$s</string>
+    <string name="settings_directory_path">存储目录路径</string>
+    <string name="settings_invalid_directory">请输入可访问的目录路径。</string>
+    <string name="settings_add">添加</string>
 </resources>

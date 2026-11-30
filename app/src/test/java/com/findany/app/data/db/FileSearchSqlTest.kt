@@ -1,5 +1,6 @@
 package com.findany.app.data.db
 
+import com.findany.app.data.indexer.PinyinConverter
 import java.sql.Connection
 import java.sql.DriverManager
 import org.junit.After
@@ -18,13 +19,13 @@ class FileSearchSqlTest {
                 """
                 CREATE TABLE file_entries (
                     path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER,
-                    category INTEGER, extension TEXT
+                    category INTEGER, extension TEXT, pinyinFull TEXT DEFAULT '', pinyinInitials TEXT DEFAULT ''
                 )
                 """.trimIndent(),
             )
             statement.executeUpdate(
                 """
-                INSERT INTO file_entries VALUES
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension) VALUES
                     ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0, 1, 'pdf'),
                     ('/Documents/简历.txt', '简历.txt', 40, 0, 1, 'txt'),
                     ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0, 1, 'pdf'),
@@ -34,6 +35,21 @@ class FileSearchSqlTest {
                     ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0, 1, 'txt')
                 """.trimIndent(),
             )
+        }
+        val entries = database.createStatement().use { statement ->
+            statement.executeQuery("SELECT path, nameLower FROM file_entries").use { results ->
+                buildList { while (results.next()) add(results.getString(1) to results.getString(2)) }
+            }
+        }
+        database.prepareStatement("UPDATE file_entries SET pinyinFull = ?, pinyinInitials = ? WHERE path = ?").use { statement ->
+            for ((path, name) in entries) {
+                val pinyin = PinyinConverter.convert(name)
+                statement.setString(1, pinyin.full)
+                statement.setString(2, pinyin.initials)
+                statement.setString(3, path)
+                statement.addBatch()
+            }
+            statement.executeBatch()
         }
     }
 
@@ -56,13 +72,22 @@ class FileSearchSqlTest {
     fun blankInputReturnsAtMost200FilesInModifiedTimeOrder() {
         database.createStatement().use { statement ->
             repeat(200) {
-                statement.addBatch("INSERT INTO file_entries VALUES ('/file-$it', 'file-$it', 0, 0, 0, '')")
+                statement.addBatch("INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension) VALUES ('/file-$it', 'file-$it', 0, 0, 0, '')")
             }
             statement.executeBatch()
         }
         val results = search("  ")
         assertEquals(200, results.size)
         assertEquals("/Documents/简历.txt", results.first())
+    }
+
+    @Test
+    fun combinesPinyinInitialsFullSyllablesAndLiteralTokensWithAnd() {
+        val pdfs = listOf("/Download/2026前端简历.PDF", "/Download/旧简历.pdf")
+        assertEquals(pdfs, search("JL PDF"))
+        assertEquals(pdfs, search("jianli pdf"))
+        assertEquals(listOf(pdfs.first()), search("前端 jl jianli .pdf"))
+        assertEquals(emptyList<String>(), search("jl webp"))
     }
 
     @Test
@@ -84,7 +109,7 @@ class FileSearchSqlTest {
     fun matchesWholeExtensionsBeforeApplyingTheResultLimit() {
         database.createStatement().use { statement ->
             repeat(200) {
-                statement.addBatch("INSERT INTO file_entries VALUES ('/new-$it', 'new-$it', 99, 0, 0, '')")
+                statement.addBatch("INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension) VALUES ('/new-$it', 'new-$it', 99, 0, 0, '')")
             }
             statement.executeBatch()
         }
@@ -96,6 +121,33 @@ class FileSearchSqlTest {
         assertEquals(emptyList<String>(), search("", extensions = "/pdfx/"))
         assertEquals(emptyList<String>(), search("", extensions = ""))
         assertEquals(200, search("", extensions = "//").size)
+    }
+
+    @Test
+    fun removingADirectoryPreservesFilesInSimilarlyNamedFolders() {
+        database.createStatement().use { statement ->
+            statement.executeUpdate(
+                """
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension) VALUES
+                    ('/Download/cache%_', 'cache%_', 10, 1, 0, ''),
+                    ('/Download/cache%_/example.txt', 'example.txt', 10, 0, 1, 'txt'),
+                    ('/Download/cache%_/sub/nested.txt', 'nested.txt', 10, 0, 1, 'txt'),
+                    ('/Download/cache%_-copy/example.txt', 'example.txt', 10, 0, 1, 'txt'),
+                    ('/Download/cachexx/example.txt', 'example.txt', 10, 0, 1, 'txt')
+                """.trimIndent(),
+            )
+        }
+        database.prepareStatement(REMOVE_DIRECTORY_ENTRIES).use { statement ->
+            statement.setString(1, "/Download/cache%_")
+            statement.setString(2, "/Download/cache%_/")
+            statement.setString(3, "/Download/cache%_0")
+            assertEquals(3, statement.executeUpdate())
+        }
+        assertEquals(
+            listOf("/Download/cache%_-copy/example.txt", "/Download/cachexx/example.txt"),
+            search("example"),
+        )
+        assertEquals(emptyList<String>(), search("nested"))
     }
 
     private fun search(

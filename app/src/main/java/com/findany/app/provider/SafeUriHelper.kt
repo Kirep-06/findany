@@ -10,12 +10,11 @@ import java.io.IOException
 internal class SafeUriHelper(root: File) {
     private val paths = StoragePaths(root)
 
-    fun resolveFile(file: File): File? = try {
-        val canonical = paths.resolveFile(file.path)
-        if (canonical != null && file.exists()) {
-            // Resolve links on the original path before checking the final target as well.
-            paths.resolveFile(file.toPath().toRealPath().toString())?.takeIf { it.isFile && it.canRead() }
-        } else null
+    fun resolveFile(file: File): File? = resolveStorageItem(file)?.takeIf { it.isFile }
+
+    fun resolveStorageItem(file: File): File? = try {
+        if (!file.exists()) null
+        else paths.resolveFile(file.path)?.takeIf { it.canRead() && (it.isFile || it.isDirectory) }
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {

@@ -1,6 +1,8 @@
 package com.findany.app.data.db
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -8,11 +10,16 @@ import kotlinx.coroutines.flow.Flow
 internal const val FILE_NAME_SEARCH = """
     SELECT * FROM file_entries
     WHERE isDir = 0
-      AND (:first IS NULL OR instr(nameLower, :first) > 0)
-      AND (:second IS NULL OR instr(nameLower, :second) > 0)
-      AND (:third IS NULL OR instr(nameLower, :third) > 0)
-      AND (:fourth IS NULL OR instr(nameLower, :fourth) > 0)
-      AND (:fifth IS NULL OR instr(nameLower, :fifth) > 0)
+      AND (:first IS NULL OR instr(nameLower, :first) > 0
+          OR instr(pinyinFull, :first) > 0 OR instr(pinyinInitials, :first) > 0)
+      AND (:second IS NULL OR instr(nameLower, :second) > 0
+          OR instr(pinyinFull, :second) > 0 OR instr(pinyinInitials, :second) > 0)
+      AND (:third IS NULL OR instr(nameLower, :third) > 0
+          OR instr(pinyinFull, :third) > 0 OR instr(pinyinInitials, :third) > 0)
+      AND (:fourth IS NULL OR instr(nameLower, :fourth) > 0
+          OR instr(pinyinFull, :fourth) > 0 OR instr(pinyinInitials, :fourth) > 0)
+      AND (:fifth IS NULL OR instr(nameLower, :fifth) > 0
+          OR instr(pinyinFull, :fifth) > 0 OR instr(pinyinInitials, :fifth) > 0)
       AND (:category IS NULL OR category = :category)
       AND (:modifiedSince IS NULL OR lastModified >= :modifiedSince)
       AND (:extensions IS NULL OR instr(:extensions, '/' || extension || '/') > 0)
@@ -29,6 +36,9 @@ internal fun searchTokens(input: String): List<String> {
 
 private val searchWhitespace = Regex("[\\s\\p{Z}]+")
 
+internal const val REMOVE_DIRECTORY_ENTRIES =
+    "DELETE FROM file_entries WHERE (path = :path AND isDir = 1) OR (path >= :prefix AND path < :end)"
+
 @Dao
 abstract class FileDao {
     @Upsert
@@ -37,8 +47,33 @@ abstract class FileDao {
     @Upsert
     abstract suspend fun upsertDirectoryStamps(stamps: List<DirectoryStampEntity>)
 
-    @Query("SELECT EXISTS(SELECT 1 FROM directory_stamps WHERE path = :root)")
-    abstract suspend fun hasIndexedRoot(root: String): Boolean
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertMissingDirectoryStamps(stamps: List<DirectoryStampEntity>)
+
+    @Query("SELECT * FROM directory_stamps")
+    abstract suspend fun directoryStamps(): List<DirectoryStampEntity>
+
+    @Query("SELECT lastModified FROM directory_stamps WHERE path = :path")
+    abstract suspend fun directoryStamp(path: String): Long?
+
+    @Query("SELECT * FROM file_entries WHERE parentPath = :directory")
+    abstract suspend fun indexedChildren(directory: String): List<FileEntryEntity>
+
+    @Query("""
+        SELECT * FROM file_entries
+        WHERE path > :after AND pinyinFull = '' AND name GLOB '*[一-鿿]*'
+        ORDER BY path LIMIT 500
+    """)
+    abstract suspend fun entriesNeedingPinyin(after: String): List<FileEntryEntity>
+
+    @Query("DELETE FROM file_entries WHERE path IN (:paths)")
+    abstract suspend fun removeEntries(paths: List<String>)
+
+    @Query(REMOVE_DIRECTORY_ENTRIES)
+    abstract suspend fun removeSubtreeEntries(path: String, prefix: String, end: String)
+
+    @Query("DELETE FROM directory_stamps WHERE path = :path OR (path >= :prefix AND path < :end)")
+    abstract suspend fun removeSubtreeStamps(path: String, prefix: String, end: String)
 
     @Query("SELECT COUNT(*) FROM file_entries WHERE isDir = 0")
     abstract suspend fun countFiles(): Long

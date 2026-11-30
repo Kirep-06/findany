@@ -30,7 +30,7 @@
         <item quantity="one">Confirm (%1$d selected)</item>
         <item quantity="other">Confirm (%1$d selected)</item>
     </plurals>
-    <string name="search_placeholder">Search file names or paste a path</string>
+    <string name="search_placeholder">Search by name, pinyin, or path</string>
     <string name="search_paste">Paste path</string>
     <string name="search_clear">Clear search</string>
     <string name="search_paste_invalid">Clipboard has no storage path.</string>
@@ -65,4 +65,20 @@
     <string name="file_detail_type">Type</string>
     <string name="file_detail_size">Size</string>
     <string name="file_detail_modified">Last modified</string>
+    <string name="documents_recent">Recent files</string>
+    <string name="documents_wechat">WeChat saves</string>
+    <string name="documents_downloads">Downloads</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back to search</string>
+    <string name="settings_index">File index</string>
+    <string name="settings_last_scan">Last scan</string>
+    <string name="settings_never_scanned">No completed scan</string>
+    <string name="settings_rebuild">Rebuild index</string>
+    <string name="settings_ignored">Ignored folders</string>
+    <string name="settings_add_ignored">Add ignored folder</string>
+    <string name="settings_remove_ignored">Stop ignoring %1$s</string>
+    <string name="settings_remove_bookmark">Remove bookmark %1$s</string>
+    <string name="settings_directory_path">Storage folder path</string>
+    <string name="settings_invalid_directory">Enter a path to an available folder.</string>
+    <string name="settings_add">Add</string>
 </resources>

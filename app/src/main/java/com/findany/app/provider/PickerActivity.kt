@@ -13,8 +13,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.findany.app.FindAnyApp
@@ -31,12 +33,12 @@ import kotlinx.coroutines.launch
 class PickerActivity : ComponentActivity() {
     private var storageGranted by mutableStateOf(false)
     private var returning by mutableStateOf(false)
+    private val container get() = (application as FindAnyApp).container
     private val storageAccess = StorageAccess(this) { storageGranted = it }
     private val allowMultiple by lazy { intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) }
     private val searchModel: SearchViewModel by viewModels {
         viewModelFactory {
             initializer {
-                val container = (application as FindAnyApp).container
                 val mime = PickerMimeFilter.fromIntentType(intent.type, intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
                 SearchViewModel(container.searchRepository, container.indexManager, createSavedStateHandle(), mime)
             }
@@ -54,7 +56,11 @@ class PickerActivity : ComponentActivity() {
         setContent {
             FindAnyTheme {
                 if (storageGranted) {
-                    LaunchedEffect(searchModel) { searchModel.preparePickerIndex() }
+                    LaunchedEffect(Unit) {
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            if (storageAccess.hasAccess()) container.keepIndexCurrent(quickScanFirst = true)
+                        }
+                    }
                     SearchScreen(
                         searchModel,
                         PickerSelection(

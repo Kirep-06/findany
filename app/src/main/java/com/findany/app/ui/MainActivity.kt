@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.createSavedStateHandle
@@ -17,6 +18,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.findany.app.FindAnyApp
 import com.findany.app.ui.screen.PermissionScreen
 import com.findany.app.ui.screen.SearchScreen
+import com.findany.app.ui.screen.SettingsScreen
 import com.findany.app.ui.theme.FindAnyTheme
 
 class MainActivity : ComponentActivity() {
@@ -36,12 +38,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             FindAnyTheme {
                 if (storageGranted) {
+                    var settingsOpen by rememberSaveable { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            if (storageAccess.hasAccess()) container.indexManager.ensureIndexed()
+                            if (storageAccess.hasAccess()) container.keepIndexCurrent()
                         }
                     }
-                    SearchScreen(searchModel)
+                    if (settingsOpen) SettingsScreen(searchModel, onBack = { settingsOpen = false })
+                    else SearchScreen(searchModel, onSettings = { settingsOpen = true })
                 } else {
                     PermissionScreen(onRequestAccess = storageAccess::request)
                 }

@@ -41,6 +41,7 @@ import com.findany.app.R
 import com.findany.app.data.db.BookmarkEntity
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.indexer.FileCategory
+import com.findany.app.data.indexer.PinyinConverter
 
 @Composable
 internal fun DirectoryShortcuts(
@@ -286,31 +287,53 @@ internal fun highlightName(name: String, tokens: List<String>, style: SpanStyle)
     append(name)
     if (tokens.isEmpty()) return@buildAnnotatedString
 
-    val lowercase = name.lowercase()
-    val matched = BooleanArray(lowercase.length)
-    for (token in tokens) {
-        if (token.isEmpty()) continue
-        var start = lowercase.indexOf(token)
-        while (start >= 0) {
-            matched.fill(true, start, start + token.length)
-            start = lowercase.indexOf(token, start + 1)
+    val matched = BooleanArray(name.length)
+    fun markSpans(text: String, terms: List<String>, width: (start: Int, end: Int) -> Int) {
+        val normalizedMatches = BooleanArray(text.length)
+        for (token in terms) {
+            if (token.isEmpty()) continue
+            var start = text.indexOf(token)
+            while (start >= 0) {
+                normalizedMatches.fill(true, start, start + token.length)
+                start = text.indexOf(token, start + 1)
+            }
+        }
+        var original = 0
+        var normalized = 0
+        while (original < name.length) {
+            val end = original + Character.charCount(name.codePointAt(original))
+            val next = normalized + width(original, end)
+            if ((normalized until next).any { normalizedMatches.getOrElse(it) { false } }) {
+                matched.fill(true, original, end)
+            }
+            original = end
+            normalized = next
         }
     }
-    var original = 0
-    var normalized = 0
+
+    val lowercase = name.lowercase()
+    markSpans(lowercase, tokens) { start, end ->
+        if (lowercase.length == name.length) end - start else name.substring(start, end).lowercase().length
+    }
+    val pinyinTokens = tokens.filter { it.isNotEmpty() && it !in lowercase }
+    val pinyin = if (pinyinTokens.isEmpty()) null else PinyinConverter.convert(name)
+    if (pinyin != null && pinyin.full.isNotEmpty()) {
+        markSpans(pinyin.full, pinyinTokens) { start, end ->
+            PinyinConverter.syllable(name[start])?.length ?: (start until end).sumOf { name[it].lowercase().length }
+        }
+        markSpans(pinyin.initials, pinyinTokens) { start, end ->
+            if (PinyinConverter.syllable(name[start]) != null) 1
+            else (start until end).sumOf { name[it].lowercase().length }
+        }
+    }
+
     var spanStart = -1
-    while (original < name.length) {
-        val end = original + Character.charCount(name.codePointAt(original))
-        val length = if (name.length == lowercase.length) end - original
-        else name.substring(original, end).lowercase().length
-        val isMatch = (normalized until normalized + length).any { matched[it] }
+    for ((original, isMatch) in matched.withIndex()) {
         if (isMatch && spanStart < 0) spanStart = original
         if (!isMatch && spanStart >= 0) {
             addStyle(style, spanStart, original)
             spanStart = -1
         }
-        original = end
-        normalized += length
     }
-    if (spanStart >= 0) addStyle(style, spanStart, original)
+    if (spanStart >= 0) addStyle(style, spanStart, name.length)
 }

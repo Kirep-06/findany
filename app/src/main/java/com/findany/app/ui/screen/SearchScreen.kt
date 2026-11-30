@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -83,7 +85,11 @@ internal data class PickerSelection(
 )
 
 @Composable
-internal fun SearchScreen(model: SearchViewModel, picker: PickerSelection? = null) {
+internal fun SearchScreen(
+    model: SearchViewModel,
+    picker: PickerSelection? = null,
+    onSettings: (() -> Unit)? = null,
+) {
     val query by model.query.collectAsStateWithLifecycle()
     val filter by model.filter.collectAsStateWithLifecycle()
     val latest by model.results.collectAsStateWithLifecycle()
@@ -118,7 +124,12 @@ internal fun SearchScreen(model: SearchViewModel, picker: PickerSelection? = nul
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SearchTopBar(indexState, picker) {
+            SearchTopBar(indexState, picker, onSettings?.let { open ->
+                {
+                    keyboard?.hide()
+                    open()
+                }
+            }) {
                 navigate("")
                 scope.launch { list.scrollToItem(0) }
             }
@@ -238,7 +249,12 @@ internal fun SearchScreen(model: SearchViewModel, picker: PickerSelection? = nul
 }
 
 @Composable
-private fun SearchTopBar(state: IndexState, picker: PickerSelection?, onShowShortcuts: () -> Unit) {
+private fun SearchTopBar(
+    state: IndexState,
+    picker: PickerSelection?,
+    onSettings: (() -> Unit)?,
+    onShowShortcuts: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -278,11 +294,18 @@ private fun SearchTopBar(state: IndexState, picker: PickerSelection?, onShowShor
                 }
             }
         }
+        if (onSettings != null) {
+            Surface(shape = CircleShape, shadowElevation = 1.dp) {
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun IndexBadge(state: IndexState) {
+internal fun IndexBadge(state: IndexState) {
     val colors = MaterialTheme.colorScheme
     val ready = LocalIndexReadyColors.current
     val badge = when (state) {
@@ -294,12 +317,6 @@ private fun IndexBadge(state: IndexState) {
             container = colors.primaryContainer, content = colors.onPrimaryContainer, dot = colors.primary,
         )
     }
-    val text = when (state) {
-        IndexState.Preparing -> R.string.search_index_preparing
-        is IndexState.Scanning -> R.string.search_index_scanning
-        is IndexState.Ready -> R.string.index_ready
-        IndexState.Failed -> R.string.search_index_failed
-    }
     Surface(shape = CircleShape, color = badge.container, contentColor = badge.content) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -307,9 +324,17 @@ private fun IndexBadge(state: IndexState) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(6.dp).background(badge.dot, CircleShape))
-            Text(stringResource(text), style = MaterialTheme.typography.labelMedium)
+            Text(stringResource(indexStateLabel(state)), style = MaterialTheme.typography.labelMedium)
         }
     }
+}
+
+@StringRes
+private fun indexStateLabel(state: IndexState): Int = when (state) {
+    IndexState.Preparing -> R.string.search_index_preparing
+    is IndexState.Scanning -> R.string.search_index_scanning
+    is IndexState.Ready -> R.string.index_ready
+    IndexState.Failed -> R.string.search_index_failed
 }
 
 @Composable

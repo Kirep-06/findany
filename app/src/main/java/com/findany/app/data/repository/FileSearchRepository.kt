@@ -5,6 +5,7 @@ import android.net.Uri
 import com.findany.app.data.db.AppDatabase
 import com.findany.app.data.db.BookmarkEntity
 import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.searchTokens
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.commonStorageDirectories
 import com.findany.app.data.indexer.fileExtension
@@ -38,7 +39,18 @@ internal class FileSearchRepository(database: AppDatabase, root: File) {
     suspend fun searchNames(tokens: List<String>, category: Int?, modifiedSince: Long?, extensions: String?) =
         dao.searchFileNames(tokens, category, modifiedSince, extensions)
 
+    suspend fun searchDocuments(query: String, extensions: String? = null) =
+        searchNames(searchTokens(query), category = null, modifiedSince = null, extensions = extensions)
+
     suspend fun indexedExtensions() = dao.indexedExtensions()
+
+    suspend fun resolveDirectory(input: String): File? = withContext(Dispatchers.IO) {
+        paths.resolveInput(input)?.takeIf { it.isDirectory }
+    }
+
+    suspend fun removeMissingFile(entry: FileEntryEntity) {
+        dao.removeFile(entry.path, entry.lastModified, entry.size)
+    }
 
     suspend fun searchPath(
         input: String,

@@ -13,11 +13,13 @@ import com.findany.app.data.db.searchTokens
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.IndexManager
 import com.findany.app.data.indexer.IndexState
+import com.findany.app.data.indexer.isIgnoredDirectory
 import com.findany.app.data.repository.FileSearchRepository
 import com.findany.app.provider.PickerMimeFilter
 import java.io.File
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
+import java.nio.file.Paths
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +76,8 @@ internal class SearchViewModel(
         SearchFilter.entries.firstOrNull { it.category == category }
     }
     val indexState = indexManager.state
+    val lastScanTime = indexManager.lastScanTime
+    val ignoredDirectories = indexManager.ignoredDirectories
     val fileCount = repository.fileCount.stateIn(viewModelScope, Sharing, 0L)
     val bookmarks = repository.bookmarks.stateIn(viewModelScope, Sharing, emptyList())
 
@@ -106,7 +110,6 @@ internal class SearchViewModel(
 
     private val selectedFiles = MutableStateFlow<List<FileEntryEntity>>(emptyList())
     val selection = selectedFiles.asStateFlow()
-    private var pickerIndexJob: Job? = null
     private var refreshJob: Job? = null
 
     fun setQuery(input: String) {
@@ -118,14 +121,6 @@ internal class SearchViewModel(
     }
 
     fun relativePath(path: String): String = repository.relativePath(path)
-
-    fun preparePickerIndex() {
-        if (pickerIndexJob != null) return
-        pickerIndexJob = viewModelScope.launch {
-            indexManager.refreshCommonDirectories()
-            indexManager.ensureIndexed()
-        }
-    }
 
     fun toggleFile(entry: FileEntryEntity) {
         val selected = selectedFiles.value
@@ -150,6 +145,23 @@ internal class SearchViewModel(
             }
             if (updated == null) onError()
         }
+    }
+
+    suspend fun addDirectory(input: String, bookmark: Boolean, fallbackName: String): Boolean =
+        storageOperation {
+            val directory = repository.resolveDirectory(input.trim()) ?: return@storageOperation false
+            val relative = relativePath(directory.path).trimStart('/')
+            if (bookmark) {
+                repository.setBookmark(directory, directory.name.takeIf { relative.isNotEmpty() } ?: fallbackName, true)
+            } else {
+                if (relative.isEmpty() || isIgnoredDirectory(Paths.get(relative))) return@storageOperation false
+                viewModelScope.launch { indexManager.setDirectoryIgnored(relative, true) }
+            }
+            true
+        } ?: false
+
+    fun removeIgnoredDirectory(relative: String) {
+        viewModelScope.launch { indexManager.setDirectoryIgnored(relative, false) }
     }
 
     suspend fun uriForAction(context: Context, entry: FileEntryEntity): Uri? =

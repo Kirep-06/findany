@@ -25,4 +25,16 @@ class SearchHighlightTest {
         assertEquals(0, highlighted.spanStyles.single().start)
         assertEquals(7, highlighted.spanStyles.single().end)
     }
+
+    @Test
+    fun mapsPinyinMatchesBackToTheChineseCharacters() {
+        val style = SpanStyle(fontWeight = FontWeight.Bold)
+        val name = "2026前端简历.PDF"
+        for (token in listOf("jl", "jianli")) {
+            val highlighted = highlightName(name, listOf(token, "pdf"), style)
+            assertEquals(listOf("简历", "PDF"), highlighted.spanStyles.map { name.substring(it.start, it.end) })
+        }
+        val partial = highlightName(name, listOf("anl"), style)
+        assertEquals("简历", partial.spanStyles.single().let { name.substring(it.start, it.end) })
+    }
 }
