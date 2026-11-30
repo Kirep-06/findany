@@ -19,7 +19,8 @@ class FileSearchSqlTest {
                 """
                 CREATE TABLE file_entries (
                     path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER,
-                    category INTEGER, extension TEXT, pinyinFull TEXT DEFAULT '', pinyinInitials TEXT DEFAULT ''
+                    category INTEGER, extension TEXT, pinyinFull TEXT DEFAULT '', pinyinInitials TEXT DEFAULT '',
+                    sourceType INTEGER NOT NULL DEFAULT 0
                 )
                 """.trimIndent(),
             )
@@ -150,18 +151,64 @@ class FileSearchSqlTest {
         assertEquals(emptyList<String>(), search("nested"))
     }
 
+    @Test
+    fun sourceFiltersAndCleanupKeepPublicAndChatEntriesIsolated() {
+        val local = "/Android/data/example/normal-file.pdf"
+        val chat = "/Android/data/example/chat-file.pdf"
+        database.createStatement().use {
+            it.executeUpdate(
+                """
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, extension, sourceType) VALUES
+                    ('$local', 'normal-file.pdf', 90, 0, 'pdf', $LOCAL_SOURCE),
+                    ('$chat', 'chat-file.pdf', 100, 0, 'pdf', $SHIZUKU_SOURCE)
+                """.trimIndent(),
+            )
+        }
+        assertEquals(listOf(local), search("file.pdf"))
+        assertEquals(listOf(chat, local), search("file.pdf", includeShizuku = true))
+
+        database.prepareStatement(REMOVE_SOURCE_PATHS).use {
+            it.setInt(1, LOCAL_SOURCE)
+            it.setString(2, chat)
+            assertEquals(0, it.executeUpdate())
+        }
+        database.prepareStatement(REMOVE_DIRECTORY_ENTRIES).use {
+            it.setString(1, "/Android/data")
+            it.setString(2, "/Android/data/")
+            it.setString(3, "/Android/data0")
+            assertEquals(1, it.executeUpdate())
+        }
+        assertEquals(listOf(chat), search("file.pdf", includeShizuku = true))
+        database.prepareStatement(REMOVE_SOURCE_ENTRIES).use {
+            it.setInt(1, LOCAL_SOURCE)
+            it.executeUpdate()
+        }
+        assertEquals(listOf(chat), search("file.pdf", includeShizuku = true))
+
+        database.createStatement().use {
+            it.executeUpdate("INSERT INTO file_entries (path, nameLower, isDir) VALUES ('$local', 'normal-file.pdf', 0)")
+        }
+        database.prepareStatement(REMOVE_SOURCE_ENTRIES).use {
+            it.setInt(1, SHIZUKU_SOURCE)
+            assertEquals(1, it.executeUpdate())
+        }
+        assertEquals(listOf(local), search("file.pdf", includeShizuku = true))
+    }
+
     private fun search(
         input: String,
         category: Int? = null,
         modifiedSince: Long? = null,
         extensions: String? = null,
+        includeShizuku: Boolean = false,
     ): List<String> {
         val tokens = searchTokens(input)
         return database.prepareStatement(FILE_NAME_SEARCH).use { statement ->
-            repeat(5) { index -> statement.setString(index + 1, tokens.getOrNull(index)) }
-            statement.setObject(6, category)
-            statement.setObject(7, modifiedSince)
-            statement.setString(8, extensions)
+            statement.setBoolean(1, includeShizuku)
+            repeat(5) { index -> statement.setString(index + 2, tokens.getOrNull(index)) }
+            statement.setObject(7, category)
+            statement.setObject(8, modifiedSince)
+            statement.setString(9, extensions)
             statement.executeQuery().use { results ->
                 buildList {
                     while (results.next()) add(results.getString("path"))

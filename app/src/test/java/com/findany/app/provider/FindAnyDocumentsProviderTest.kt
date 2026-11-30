@@ -1,5 +1,6 @@
 package com.findany.app.provider
 
+import com.findany.app.data.shizuku.ShizukuWhitelist
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -58,6 +59,23 @@ class FindAnyDocumentsProviderTest {
         assertNull(ids.idFor(File(root.parentFile, "storage-other/secret.txt")))
         assertNull(ids.resolve("path:private/secret.txt", setOf(Path.of("private"))))
         assertEquals(file.canonicalFile, ids.resolve("path:private/secret.txt", setOf(Path.of("private-copy"))))
+    }
+
+    @Test
+    fun chatDocumentsUseSeparateIdsAndOnlyWhitelistDescendants() {
+        val root = temporaryFolder.newFolder("storage")
+        val chatPath = ShizukuWhitelist(root).roots.last()
+        val file = chatPath.resolve("中文 简历.pdf")
+        val ids = DocumentIds(root)
+        val id = "chat:Android/data/com.tencent.mm/MicroMsg/Download/中文 简历.pdf"
+        assertEquals(id, ids.chatIdFor(file))
+        assertEquals(file, ids.chatPath(id))
+        assertNull(ids.resolve(id))
+        assertNull(ids.chatIdFor(chatPath))
+        assertNull(ids.chatPath(id.replace("chat:", "path:")))
+        assertNull(ids.chatPath(id.replace("Download/", "Download-copy/")))
+        assertNull(ids.chatPath(id.replace("Download/", "Download/../Download/")))
+        assertNull(ids.chatPath("chat:Download/public.pdf"))
     }
 
     @Test

@@ -1,9 +1,14 @@
 package com.findany.app.provider
 
+import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.LOCAL_SOURCE
+import com.findany.app.data.db.SHIZUKU_SOURCE
+import com.findany.app.data.shizuku.ShizukuWhitelist
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeNoException
@@ -61,6 +66,26 @@ class SafeUriHelperTest {
 
         assertNull(helper.resolveFile(fileLink.toFile()))
         assertNull(helper.resolveFile(directoryLink.resolve(target.name).toFile()))
+    }
+
+    @Test
+    fun chatFilesRequireTheirOwnSourceAndNeverFallBackToDirectStorageAccess() = runBlocking {
+        val root = temporaryFolder.newFolder("storage").canonicalFile
+        val chatRoot = ShizukuWhitelist(root).roots.first()
+        Files.createDirectories(chatRoot)
+        val source = chatRoot.resolve("chat.pdf").toFile().apply { writeText("private") }
+        val relayFile = temporaryFolder.newFile("relay.pdf")
+        val entry = FileEntryEntity(
+            source.path, source.name, source.name, source.parent!!,
+            "pdf", 1, source.length(), source.lastModified(), false, sourceType = SHIZUKU_SOURCE,
+        )
+        val helper = SafeUriHelper(root)
+        assertNull(helper.resolveFile(source))
+        assertNull(helper.resolveActionFile(entry.copy(sourceType = LOCAL_SOURCE)) { error("Unexpected relay") })
+        assertNull(helper.resolveActionFile(entry.copy(isDir = true)) { error("Unexpected relay") })
+        assertNull(helper.resolveActionFile(entry.copy(path = relayFile.path)) { error("Unexpected relay") })
+        assertNull(helper.resolveActionFile(entry) { null })
+        assertEquals(relayFile, helper.resolveActionFile(entry) { relayFile })
     }
 
     private fun createSymbolicLink(link: Path, target: Path) {

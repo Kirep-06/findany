@@ -78,6 +78,8 @@ internal class SearchViewModel(
     val indexState = indexManager.state
     val lastScanTime = indexManager.lastScanTime
     val ignoredDirectories = indexManager.ignoredDirectories
+    val shizukuEnabled = indexManager.shizukuEnabled
+    val shizukuStatus = indexManager.shizukuStatus
     val fileCount = repository.fileCount.stateIn(viewModelScope, Sharing, 0L)
     val bookmarks = repository.bookmarks.stateIn(viewModelScope, Sharing, emptyList())
 
@@ -163,6 +165,12 @@ internal class SearchViewModel(
     fun removeIgnoredDirectory(relative: String) {
         viewModelScope.launch { indexManager.setDirectoryIgnored(relative, false) }
     }
+
+    fun setShizukuEnabled(enabled: Boolean) {
+        viewModelScope.launch { indexManager.setShizukuEnabled(enabled) }
+    }
+
+    fun requestShizukuPermission() = indexManager.requestShizukuPermission()
 
     suspend fun uriForAction(context: Context, entry: FileEntryEntity): Uri? =
         storageOperation { repository.uriForAction(context, entry) }

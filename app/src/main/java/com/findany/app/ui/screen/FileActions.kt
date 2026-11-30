@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.provider.fileMimeType
 import com.findany.app.ui.SearchViewModel
 
@@ -159,7 +160,9 @@ internal suspend fun launchFileIntent(
 ) {
     val uri = model.uriForAction(context, entry)
     if (uri == null) {
-        Toast.makeText(context, R.string.file_unavailable, Toast.LENGTH_SHORT).show()
+        val message = if (entry.sourceType == SHIZUKU_SOURCE) R.string.shizuku_file_unavailable
+        else R.string.file_unavailable
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         return
     }
 

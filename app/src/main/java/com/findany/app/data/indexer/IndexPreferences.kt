@@ -10,9 +10,16 @@ internal class IndexPreferences(context: Context) {
     val ignoredDirectories = ignored.asStateFlow()
     private val lastScan = MutableStateFlow(prefs.getLong("last_scan", 0L))
     val lastScanTime = lastScan.asStateFlow()
+    private val chatIndex = MutableStateFlow(prefs.getBoolean("shizuku_enabled", false))
+    val shizukuEnabled = chatIndex.asStateFlow()
 
     val appliedIgnoredDirectories get() = readPaths("applied_ignored_directories")
     val hasPinyinIndex get() = prefs.getBoolean("pinyin_index_v1", false)
+
+    fun setShizukuEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("shizuku_enabled", enabled).apply()
+        chatIndex.value = enabled
+    }
 
     fun setIgnored(paths: Set<String>) {
         prefs.edit().putStringSet("ignored_directories", paths).apply()

@@ -14,6 +14,8 @@ import android.provider.DocumentsProvider
 import androidx.annotation.StringRes
 import com.findany.app.FindAnyApp
 import com.findany.app.R
+import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.data.indexer.fileExtension
 import com.findany.app.ui.hasStorageAccess
 import java.io.File
@@ -50,6 +52,9 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         val cursor = documentCursor(projection)
         if (documentId == rootId) {
             cursor.addDirectory(rootId, app.getString(R.string.app_name))
+        } else if (documentId.startsWith(DocumentIds.chatPrefix)) {
+            requireStorageAccess()
+            cursor.addChatFile(documentId, runBlocking(Dispatchers.IO) { indexedChatFile(documentId) })
         } else {
             val shortcut = Shortcut.entries.firstOrNull { it.id == documentId }
             if (shortcut != null) {
@@ -128,7 +133,13 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         requireReadOnlyDocumentMode(mode)
         signal?.throwIfCanceled()
         requireStorageAccess()
-        val file = ids.openableFile(documentId, ignoredPaths())
+        val file = if (documentId.startsWith(DocumentIds.chatPrefix)) {
+            runBlocking(Dispatchers.IO) {
+                val entry = indexedChatFile(documentId)
+                container.shizukuRelay.copy(entry) { signal?.throwIfCanceled() }
+                    ?: throw FileNotFoundException("Chat file unavailable")
+            }
+        } else ids.openableFile(documentId, ignoredPaths())
         signal?.throwIfCanceled()
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
@@ -141,6 +152,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         limit: Int = 200,
     ): Cursor {
         if (!hasStorageAccess(app)) return cursor
+        if (refresh) container.refreshChatDirectories()
         try {
             runBlocking(Dispatchers.IO) {
                 if (refresh) container.indexManager.refreshCommonDirectories()
@@ -152,6 +164,13 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
                 val ignored = ignoredPaths()
                 var count = 0
                 for (entry in repository.searchDocuments(query, extensions)) {
+                    if (entry.sourceType == SHIZUKU_SOURCE) {
+                        if (!container.shizuku.canAccess) continue
+                        val id = ids.chatIdFor(Paths.get(entry.path)) ?: continue
+                        cursor.addChatFile(id, entry)
+                        if (++count == limit) break
+                        continue
+                    }
                     val indexedFile = File(entry.path)
                     val id = ids.idFor(indexedFile) ?: continue
                     val file = ids.resolve(id, ignored)?.takeIf(File::isFile)
@@ -172,6 +191,15 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
     }
 
     private fun ignoredPaths(): Set<Path> = container.indexManager.ignoredDirectories.value.mapTo(HashSet()) { Paths.get(it) }
+
+    private suspend fun indexedChatFile(id: String): FileEntryEntity {
+        val path = ids.chatPath(id) ?: throw FileNotFoundException("Invalid chat document ID")
+        return try {
+            container.searchRepository.indexedChatFile(path) ?: throw FileNotFoundException("Chat document unavailable")
+        } catch (_: SQLiteException) {
+            throw FileNotFoundException("Chat document unavailable")
+        }
+    }
 
     private fun requireStorageAccess() {
         if (!hasStorageAccess(app)) throw FileNotFoundException("Storage access unavailable")
@@ -198,6 +226,15 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
             .add(Document.COLUMN_FLAGS, 0)
             .add(Document.COLUMN_SIZE, if (directory) null else file.length())
             .add(Document.COLUMN_LAST_MODIFIED, file.lastModified())
+    }
+
+    private fun MatrixCursor.addChatFile(id: String, entry: FileEntryEntity) {
+        newRow().add(Document.COLUMN_DOCUMENT_ID, id)
+            .add(Document.COLUMN_DISPLAY_NAME, entry.name)
+            .add(Document.COLUMN_MIME_TYPE, fileMimeType(entry.extension))
+            .add(Document.COLUMN_FLAGS, 0)
+            .add(Document.COLUMN_SIZE, entry.size)
+            .add(Document.COLUMN_LAST_MODIFIED, entry.lastModified)
     }
 
     private enum class Shortcut(val id: String, @StringRes val label: Int, val relative: String? = null) {

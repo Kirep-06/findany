@@ -81,4 +81,16 @@
     <string name="settings_directory_path">Storage folder path</string>
     <string name="settings_invalid_directory">Enter a path to an available folder.</string>
     <string name="settings_add">Add</string>
+    <string name="settings_shizuku">Chat files</string>
+    <string name="settings_shizuku_toggle">Index WeChat and QQ chat folders (requires Shizuku)</string>
+    <string name="shizuku_not_installed">Shizuku not installed</string>
+    <string name="shizuku_not_running">Shizuku not running</string>
+    <string name="shizuku_unauthorized">Permission required</string>
+    <string name="shizuku_ready">Shizuku ready</string>
+    <string name="shizuku_install_guide">Install Shizuku 13 or later to search chat downloads.</string>
+    <string name="shizuku_start_guide">Open Shizuku 13 or later and follow its instructions to start the service.</string>
+    <string name="shizuku_permission_guide">Turn on chat indexing and grant FindAny access. You can also grant access in Shizuku.</string>
+    <string name="shizuku_offline_guide">FindAny reads the WeChat and QQ download folders locally and keeps temporary copies for up to 24 hours.</string>
+    <string name="shizuku_grant">Grant access</string>
+    <string name="shizuku_file_unavailable">Chat file unavailable. Check that it still exists and Shizuku is ready.</string>
 </resources>

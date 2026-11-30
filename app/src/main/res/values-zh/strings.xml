@@ -77,4 +77,16 @@
     <string name="settings_directory_path">存储目录路径</string>
     <string name="settings_invalid_directory">请输入可访问的目录路径。</string>
     <string name="settings_add">添加</string>
+    <string name="settings_shizuku">聊天文件</string>
+    <string name="settings_shizuku_toggle">微信/QQ 聊天目录索引（需 Shizuku）</string>
+    <string name="shizuku_not_installed">未安装</string>
+    <string name="shizuku_not_running">未运行</string>
+    <string name="shizuku_unauthorized">未授权</string>
+    <string name="shizuku_ready">已就绪</string>
+    <string name="shizuku_install_guide">安装 Shizuku 13 或更新版本，即可搜索聊天下载文件。</string>
+    <string name="shizuku_start_guide">打开 Shizuku 13 或更新版本，按其中的提示启动服务。</string>
+    <string name="shizuku_permission_guide">开启索引后授权 FindAny，也可在 Shizuku 内管理授权。</string>
+    <string name="shizuku_offline_guide">FindAny 在本机读取微信和 QQ 下载目录，中转副本保留最多 24 小时。</string>
+    <string name="shizuku_grant">请求授权</string>
+    <string name="shizuku_file_unavailable">无法访问聊天文件，请确认文件仍存在且 Shizuku 已就绪。</string>
 </resources>

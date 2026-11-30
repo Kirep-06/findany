@@ -19,6 +19,7 @@ android {
 
     buildFeatures {
         compose = true
+        aidl = true
     }
 
     compileOptions {
@@ -47,6 +48,8 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.savedstate)
     implementation(libs.room.ktx)
     implementation(libs.room.runtime)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     ksp(libs.room.compiler)
 
     testImplementation(libs.junit)

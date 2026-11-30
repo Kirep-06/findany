@@ -5,6 +5,9 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+internal const val LOCAL_SOURCE = 0
+internal const val SHIZUKU_SOURCE = 1
+
 @Entity(
     tableName = "file_entries",
     indices = [
@@ -25,5 +28,5 @@ data class FileEntryEntity(
     val isDir: Boolean,
     @ColumnInfo(defaultValue = "''") val pinyinFull: String = "",
     @ColumnInfo(defaultValue = "''") val pinyinInitials: String = "",
-    @ColumnInfo(defaultValue = "0") val sourceType: Int = 0,
+    @ColumnInfo(defaultValue = "0") val sourceType: Int = LOCAL_SOURCE,
 )

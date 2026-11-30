@@ -1,6 +1,7 @@
 package com.findany.app.provider
 
 import com.findany.app.data.indexer.isIgnoredDirectory
+import com.findany.app.data.shizuku.ShizukuWhitelist
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -9,6 +10,7 @@ import java.nio.file.Paths
 
 internal class DocumentIds(private val root: File) {
     private val safeUris = SafeUriHelper(root)
+    private val chat = ShizukuWhitelist(root)
     private val canonicalRoot by lazy { root.canonicalFile }
 
     fun idFor(file: File): String? {
@@ -16,12 +18,19 @@ internal class DocumentIds(private val root: File) {
         val path = file.toPath()
         if (path == base || !path.startsWith(base)) return null
         val relative = base.relativize(path).joinToString("/")
-        return "$pathPrefix$relative".takeIf { relativePath(it) != null }
+        return "$pathPrefix$relative".takeIf { relativePath(it, pathPrefix) != null }
     }
+
+    fun chatIdFor(path: Path): String? = chat.rootFor(path)?.let {
+        chatPrefix + root.toPath().relativize(path).joinToString("/")
+    }
+
+    fun chatPath(id: String): Path? = relativePath(id, chatPrefix)?.let(root.toPath()::resolve)
+        ?.takeIf { chat.rootFor(it) != null }
 
     fun resolve(id: String, ignored: Set<Path> = emptySet()): File? {
         return try {
-            val relative = relativePath(id) ?: return null
+            val relative = relativePath(id, pathPrefix) ?: return null
             val file = safeUris.resolveStorageItem(root.toPath().resolve(relative).toFile()) ?: return null
             if (file != canonicalRoot.toPath().resolve(relative).toFile()) return null
             val directory = if (file.isDirectory) relative else relative.parent
@@ -31,9 +40,9 @@ internal class DocumentIds(private val root: File) {
         }
     }
 
-    private fun relativePath(id: String): Path? {
-        if (!id.startsWith(pathPrefix) || '\u0000' in id) return null
-        val parts = id.removePrefix(pathPrefix).split('/')
+    private fun relativePath(id: String, prefix: String): Path? {
+        if (!id.startsWith(prefix) || '\u0000' in id) return null
+        val parts = id.removePrefix(prefix).split('/')
         if (parts.any {
                 it.isEmpty() || it == "." || it == ".." ||
                     (File.separatorChar != '/' && File.separatorChar in it)
@@ -47,6 +56,7 @@ internal class DocumentIds(private val root: File) {
 
     companion object {
         const val pathPrefix = "path:"
+        const val chatPrefix = "chat:"
     }
 }
 

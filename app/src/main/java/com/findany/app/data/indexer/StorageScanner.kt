@@ -2,6 +2,7 @@ package com.findany.app.data.indexer
 
 import com.findany.app.data.db.DirectoryStampEntity
 import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.LOCAL_SOURCE
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -40,6 +41,26 @@ internal fun readDirectoryStamp(directory: Path): Long? = try {
     null
 }
 
+internal fun indexedEntry(path: Path, size: Long, modified: Long, directory: Boolean, source: Int = LOCAL_SOURCE): FileEntryEntity {
+    val name = path.fileName.toString()
+    val extension = if (directory) "" else fileExtension(name)
+    val pinyin = PinyinConverter.convert(name)
+    return FileEntryEntity(
+        path = path.toString(),
+        name = name,
+        nameLower = name.lowercase(),
+        parentPath = path.parent.toString(),
+        extension = extension,
+        category = FileCategory.fromExtension(extension).code,
+        size = if (directory) 0 else size,
+        lastModified = modified,
+        isDir = directory,
+        pinyinFull = pinyin.full,
+        pinyinInitials = pinyin.initials,
+        sourceType = source,
+    )
+}
+
 internal data class ScanBatch(
     val entries: List<FileEntryEntity>,
     val stamps: List<DirectoryStampEntity>,
@@ -70,25 +91,7 @@ internal class StorageScanner {
         }
 
         fun addEntry(path: Path, attributes: BasicFileAttributes) {
-            val isDir = attributes.isDirectory
-            val name = path.fileName.toString()
-            val extension = if (isDir) "" else fileExtension(name)
-            val pinyin = PinyinConverter.convert(name)
-            entries.add(
-                FileEntryEntity(
-                    path = path.toString(),
-                    name = name,
-                    nameLower = name.lowercase(),
-                    parentPath = path.parent.toString(),
-                    extension = extension,
-                    category = FileCategory.fromExtension(extension).code,
-                    size = if (isDir) 0 else attributes.size(),
-                    lastModified = attributes.lastModifiedTime().toMillis(),
-                    isDir = isDir,
-                    pinyinFull = pinyin.full,
-                    pinyinInitials = pinyin.initials,
-                ),
-            )
+            entries.add(indexedEntry(path, attributes.size(), attributes.lastModifiedTime().toMillis(), attributes.isDirectory))
             if (entries.size == BATCH_SIZE) sendBatch()
         }
 

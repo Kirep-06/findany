@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.findany.app.FindAnyApp
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.ui.SearchViewModel
 import com.findany.app.ui.StorageAccess
 import com.findany.app.ui.screen.PermissionScreen
@@ -98,7 +99,10 @@ class PickerActivity : ComponentActivity() {
                 }.distinct()
                 if (invalid.isNotEmpty()) {
                     searchModel.removeSelections(invalid)
-                    Toast.makeText(this@PickerActivity, R.string.file_unavailable, Toast.LENGTH_SHORT).show()
+                    val message = if (entries.any { it.path in invalid && it.sourceType == SHIZUKU_SOURCE }) {
+                        R.string.shizuku_file_unavailable
+                    } else R.string.file_unavailable
+                    Toast.makeText(this@PickerActivity, message, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 if (!isFinishing) {

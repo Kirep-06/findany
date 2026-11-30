@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -46,11 +47,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.findany.app.R
 import com.findany.app.data.indexer.IndexState
+import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.ui.SearchViewModel
 import java.io.File
 import java.text.DateFormat
@@ -117,6 +121,7 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
+                item { ShizukuSettings(model) }
                 item {
                     SettingsGroup(stringResource(R.string.settings_ignored)) {
                         SettingsRow(
@@ -160,6 +165,52 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
             onDismiss = { editing = null },
             onAdd = { model.addDirectory(it, bookmark = target == DirectoryList.Bookmarks, fallbackName = rootName) },
         )
+    }
+}
+
+@Composable
+private fun ShizukuSettings(model: SearchViewModel) {
+    val enabled by model.shizukuEnabled.collectAsStateWithLifecycle()
+    val status by model.shizukuStatus.collectAsStateWithLifecycle()
+    val title = stringResource(R.string.settings_shizuku_toggle)
+    val (label, guide) = when (status) {
+        ShizukuStatus.NotInstalled -> R.string.shizuku_not_installed to R.string.shizuku_install_guide
+        ShizukuStatus.NotRunning -> R.string.shizuku_not_running to R.string.shizuku_start_guide
+        ShizukuStatus.Unauthorized -> R.string.shizuku_unauthorized to R.string.shizuku_permission_guide
+        ShizukuStatus.Ready -> R.string.shizuku_ready to R.string.shizuku_offline_guide
+    }
+    SettingsGroup(stringResource(R.string.settings_shizuku)) {
+        SettingsRow(title) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = model::setShizukuEnabled,
+                modifier = Modifier.semantics { contentDescription = title },
+            )
+        }
+        SettingsDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val colors = MaterialTheme.colorScheme
+                Surface(
+                    color = if (status == ShizukuStatus.Ready) colors.primaryContainer else colors.surfaceVariant,
+                    contentColor = if (status == ShizukuStatus.Ready) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(label), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                Text(stringResource(guide), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            if (enabled && status == ShizukuStatus.Unauthorized) {
+                TextButton(onClick = model::requestShizukuPermission) {
+                    Text(stringResource(R.string.shizuku_grant))
+                }
+            }
+        }
     }
 }
 

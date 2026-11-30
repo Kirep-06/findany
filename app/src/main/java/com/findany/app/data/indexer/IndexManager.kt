@@ -1,17 +1,27 @@
 package com.findany.app.data.indexer
 
 import android.database.sqlite.SQLiteException
+import android.os.SystemClock
 import androidx.room.withTransaction
 import com.findany.app.data.db.AppDatabase
 import com.findany.app.data.db.DirectoryStampEntity
+import com.findany.app.data.db.LOCAL_SOURCE
+import com.findany.app.data.db.SHIZUKU_SOURCE
+import com.findany.app.data.shizuku.ShizukuClient
+import com.findany.app.data.shizuku.ShizukuRelayCache
+import com.findany.app.data.shizuku.ShizukuWhitelist
 import java.io.File
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,20 +38,100 @@ internal class IndexManager(
     private val scanner: StorageScanner,
     private val root: Path,
     private val preferences: IndexPreferences,
+    private val shizuku: ShizukuClient,
+    private val whitelist: ShizukuWhitelist,
+    private val relayCache: ShizukuRelayCache,
 ) {
     private val dao = database.fileDao()
     private val mutex = Mutex()
+    private val shizukuIndexMutex = Mutex()
+    private val shizukuSettingsMutex = Mutex()
+    private var lastShizukuScan: Long? = null
     private val mutableState = MutableStateFlow<IndexState>(IndexState.Preparing)
     val state = mutableState.asStateFlow()
     val ignoredDirectories = preferences.ignoredDirectories
     val lastScanTime = preferences.lastScanTime
+    val shizukuEnabled = preferences.shizukuEnabled
+    val shizukuStatus = shizuku.status
 
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        mutex.withLock { syncIndex(rebuild = true) }
+    suspend fun refresh() = coroutineScope {
+        launch { refreshShizuku(force = true) }
+        withContext(Dispatchers.IO) { mutex.withLock { syncIndex(rebuild = true) } }
     }
 
     suspend fun refreshIncremental() = withContext(Dispatchers.IO) {
         mutex.withLock { syncIndex(rebuild = false) }
+    }
+
+    fun requestShizukuPermission() = shizuku.requestPermission()
+
+    suspend fun setShizukuEnabled(enabled: Boolean) = shizukuSettingsMutex.withLock {
+        preferences.setShizukuEnabled(enabled)
+        if (enabled) {
+            shizuku.refreshStatus()
+        } else {
+            withContext(NonCancellable) {
+                shizuku.close()
+                cleanShizukuData()
+            }
+        }
+    }
+
+    suspend fun maintainShizukuCache() = shizukuSettingsMutex.withLock { cleanShizukuData() }
+
+    private suspend fun cleanShizukuData() = withContext(Dispatchers.IO) {
+        if (!shizukuEnabled.value) shizukuIndexMutex.withLock {
+            lastShizukuScan = null
+            try {
+                dao.clearEntries(SHIZUKU_SOURCE)
+            } catch (_: SQLiteException) {
+                // Disabled rows stay hidden and cleanup is retried when the app resumes.
+            }
+        }
+        try {
+            if (shizukuEnabled.value) relayCache.pruneExpired() else relayCache.clear()
+        } catch (_: IOException) {
+            // Retry cache maintenance on the next app resume.
+        } catch (_: DirectoryIteratorException) {
+        } catch (_: SecurityException) {
+        }
+    }
+
+    suspend fun refreshShizuku(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!shizuku.canAccess) return@withContext
+        shizukuIndexMutex.withLock {
+            if (!shizuku.canAccess) return@withLock
+            val started = SystemClock.elapsedRealtime()
+            if (!force && lastShizukuScan?.let { started - it < 5_000L } == true) return@withLock
+            lastShizukuScan = started
+            val snapshots = whitelist.roots.mapIndexedNotNull { index, root ->
+                if (!shizuku.canAccess) return@withLock
+                try {
+                    root to shizuku.scan(index, whitelist)
+                } catch (_: IOException) {
+                    // Keep the previous entries for a temporarily inaccessible directory.
+                    null
+                }
+            }.toMap()
+            if (snapshots.isEmpty() || !shizuku.canAccess) return@withLock
+            try {
+                database.withTransaction {
+                    val previous = dao.entriesBySource(SHIZUKU_SOURCE)
+                        .filter { whitelist.rootFor(Paths.get(it.path), allowRoot = true) in snapshots }
+                        .associateBy { it.path }.toMutableMap()
+                    val updates = snapshots.values.asSequence().flatten().mapNotNull { file ->
+                        val old = previous.remove(file.path)
+                        if (old?.lastModified == file.lastModified && old.size == file.size && old.isDir == file.isDir) {
+                            null
+                        } else indexedEntry(Paths.get(file.path), file.size, file.lastModified, file.isDir, SHIZUKU_SOURCE)
+                    }.toList()
+                    previous.keys.chunked(500).forEach { dao.removeEntries(it, SHIZUKU_SOURCE) }
+                    updates.chunked(500).forEach { dao.upsertEntries(it) }
+                }
+            } catch (_: SQLiteException) {
+                // A failed chat scan leaves public search available.
+            }
+        }
     }
 
     suspend fun setDirectoryIgnored(relative: String, ignored: Boolean) = withContext(Dispatchers.IO) {
@@ -119,7 +209,7 @@ internal class IndexManager(
         mutableState.value = IndexState.Scanning(fileCount)
         // The root stamp and every batch commit together.
         database.withTransaction {
-            dao.clearEntries()
+            dao.clearEntries(LOCAL_SOURCE)
             dao.clearDirectoryStamps()
             scanner.scan(root, ignored).collect { batch ->
                 dao.upsertEntries(batch.entries)
@@ -197,7 +287,7 @@ internal class IndexManager(
     private suspend fun scanChangedDirectory(directory: Path, ignored: Set<Path>): List<Path> =
         database.withTransaction {
             val path = directory.toString()
-            val stale = dao.indexedChildren(path).associateBy { it.path }.toMutableMap()
+            val stale = dao.indexedChildren(path, LOCAL_SOURCE).associateBy { it.path }.toMutableMap()
             val directories = mutableListOf<Path>()
             var hasStamp = false
             scanner.scanDirectory(root, directory, ignored).collect { batch ->
@@ -217,7 +307,7 @@ internal class IndexManager(
                 if (entry.isDir) removeDirectory(Paths.get(entry.path))
                 else removedFiles.add(entry.path)
             }
-            removedFiles.chunked(500).forEach { dao.removeEntries(it) }
+            removedFiles.chunked(500).forEach { dao.removeEntries(it, LOCAL_SOURCE) }
             dao.insertMissingDirectoryStamps(
                 directories.map { DirectoryStampEntity(it.toString(), UNSCANNED_DIRECTORY) },
             )
