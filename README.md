@@ -60,4 +60,4 @@
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [GNU General Public License v3.0 (GPLv3)](LICENSE) 开源。
