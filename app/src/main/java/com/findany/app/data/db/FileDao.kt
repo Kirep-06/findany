@@ -3,6 +3,7 @@ package com.findany.app.data.db
 import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 internal const val FILE_NAME_SEARCH = """
     SELECT * FROM file_entries
@@ -12,16 +13,20 @@ internal const val FILE_NAME_SEARCH = """
       AND (:third IS NULL OR instr(nameLower, :third) > 0)
       AND (:fourth IS NULL OR instr(nameLower, :fourth) > 0)
       AND (:fifth IS NULL OR instr(nameLower, :fifth) > 0)
+      AND (:category IS NULL OR category = :category)
+      AND (:modifiedSince IS NULL OR lastModified >= :modifiedSince)
     ORDER BY lastModified DESC, path ASC
     LIMIT 200
 """
 
 internal fun searchTokens(input: String): List<String> {
-    return input.lowercase().splitToSequence(Regex("\\s+"))
+    return input.lowercase().splitToSequence(searchWhitespace)
         .filter(String::isNotEmpty)
         .take(5)
         .toList()
 }
+
+private val searchWhitespace = Regex("[\\s\\p{Z}]+")
 
 @Dao
 abstract class FileDao {
@@ -37,14 +42,40 @@ abstract class FileDao {
     @Query("SELECT COUNT(*) FROM file_entries WHERE isDir = 0")
     abstract suspend fun countFiles(): Long
 
-    suspend fun searchFileNames(input: String): List<FileEntryEntity> {
-        val tokens = searchTokens(input)
+    @Query("SELECT COUNT(*) FROM file_entries WHERE isDir = 0")
+    abstract fun observeFileCount(): Flow<Long>
+
+    @Query("DELETE FROM file_entries")
+    abstract suspend fun clearEntries()
+
+    @Query("DELETE FROM directory_stamps")
+    abstract suspend fun clearDirectoryStamps()
+
+    @Query("DELETE FROM file_entries WHERE path = :path AND isDir = 0 AND lastModified = :modified AND size = :size")
+    abstract suspend fun removeFile(path: String, modified: Long, size: Long)
+
+    @Query("SELECT * FROM bookmarks ORDER BY name COLLATE NOCASE, path")
+    abstract fun observeBookmarks(): Flow<List<BookmarkEntity>>
+
+    @Upsert
+    abstract suspend fun saveBookmark(bookmark: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE path = :path")
+    abstract suspend fun removeBookmark(path: String)
+
+    internal suspend fun searchFileNames(
+        tokens: List<String>,
+        category: Int?,
+        modifiedSince: Long?,
+    ): List<FileEntryEntity> {
         return searchByTokens(
             tokens.getOrNull(0),
             tokens.getOrNull(1),
             tokens.getOrNull(2),
             tokens.getOrNull(3),
             tokens.getOrNull(4),
+            category,
+            modifiedSince,
         )
     }
 
@@ -55,5 +86,7 @@ abstract class FileDao {
         third: String?,
         fourth: String?,
         fifth: String?,
+        category: Int?,
+        modifiedSince: Long?,
     ): List<FileEntryEntity>
 }

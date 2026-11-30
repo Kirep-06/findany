@@ -17,19 +17,20 @@ class FileSearchSqlTest {
             statement.execute(
                 """
                 CREATE TABLE file_entries (
-                    path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER
+                    path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER, category INTEGER
                 )
                 """.trimIndent(),
             )
             statement.executeUpdate(
                 """
                 INSERT INTO file_entries VALUES
-                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0),
-                    ('/Documents/简历.txt', '简历.txt', 40, 0),
-                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0),
-                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1),
-                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0),
-                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0)
+                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0, 1),
+                    ('/Documents/简历.txt', '简历.txt', 40, 0, 1),
+                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0, 1),
+                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1, 0),
+                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0, 1),
+                    ('/Download/简历.jpg', '简历.jpg', 25, 0, 2),
+                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0, 1)
                 """.trimIndent(),
             )
         }
@@ -44,7 +45,7 @@ class FileSearchSqlTest {
     fun combinesLiteralChineseAndCaseInsensitiveTokensInModifiedTimeOrder() {
         assertEquals(
             listOf("/Download/2026前端简历.PDF", "/Download/旧简历.pdf"),
-            search("  简历\tPDF  "),
+            search("  简历\u3000PDF  "),
         )
         assertEquals(listOf("/Download/100%_ok.txt"), search("%_"))
         assertEquals(emptyList<String>(), search("简历不存在"))
@@ -54,7 +55,7 @@ class FileSearchSqlTest {
     fun blankInputReturnsAtMost200FilesInModifiedTimeOrder() {
         database.createStatement().use { statement ->
             repeat(200) {
-                statement.addBatch("INSERT INTO file_entries VALUES ('/file-$it', 'file-$it', 0, 0)")
+                statement.addBatch("INSERT INTO file_entries VALUES ('/file-$it', 'file-$it', 0, 0, 0)")
             }
             statement.executeBatch()
         }
@@ -68,10 +69,22 @@ class FileSearchSqlTest {
         assertEquals(listOf("a", "b", "c", "d", "e"), searchTokens("A b c d e f"))
     }
 
-    private fun search(input: String): List<String> {
+    @Test
+    fun appliesCategoryAndInclusiveDateCutoffBeforeReturningResults() {
+        assertEquals(listOf("/Download/简历.jpg"), search("简历", category = 2))
+        assertEquals(
+            listOf("/Documents/简历.txt", "/Download/2026前端简历.PDF"),
+            search("简历", modifiedSince = 30L),
+        )
+        assertEquals(listOf("/Download/2026前端简历.PDF"), search("简历 pdf", category = 1, modifiedSince = 30L))
+    }
+
+    private fun search(input: String, category: Int? = null, modifiedSince: Long? = null): List<String> {
         val tokens = searchTokens(input)
         return database.prepareStatement(FILE_NAME_SEARCH).use { statement ->
             repeat(5) { index -> statement.setString(index + 1, tokens.getOrNull(index)) }
+            statement.setObject(6, category)
+            statement.setObject(7, modifiedSince)
             statement.executeQuery().use { results ->
                 buildList {
                     while (results.next()) add(results.getString("path"))

@@ -13,48 +13,31 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.findany.app.FindAnyApp
 import com.findany.app.R
-import com.findany.app.ui.screen.IndexScreen
 import com.findany.app.ui.screen.PermissionScreen
-
-private val lightColors = lightColorScheme(
-    primary = Color(0xFF007AFF),
-    onPrimary = Color(0xFF071C31),
-    background = Color(0xFFF3F5F8),
-    surface = Color.White,
-    surfaceVariant = Color(0xFFEFF2F6),
-    primaryContainer = Color(0xFFD7F5DF),
-    onPrimaryContainer = Color(0xFF164F2B),
-)
-
-private val darkColors = darkColorScheme(
-    primary = Color(0xFF007AFF),
-    onPrimary = Color(0xFF071C31),
-    background = Color(0xFF16181D),
-    surface = Color(0xFF20232A),
-    surfaceVariant = Color(0xFF2A2E36),
-    primaryContainer = Color(0xFF203D2B),
-    onPrimaryContainer = Color(0xFFB7E8C2),
-)
+import com.findany.app.ui.screen.SearchScreen
+import com.findany.app.ui.theme.FindAnyTheme
 
 class MainActivity : ComponentActivity() {
     private var storageGranted by mutableStateOf(false)
+    private val container get() = (application as FindAnyApp).container
+    private val searchModel: SearchViewModel by viewModels {
+        viewModelFactory {
+            initializer { SearchViewModel(container.searchRepository, container.indexManager, createSavedStateHandle()) }
+        }
+    }
     private val requestReadPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { storageGranted = hasStorageAccess() }
@@ -64,17 +47,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         storageGranted = hasStorageAccess()
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColors else lightColors) {
+            FindAnyTheme {
                 if (storageGranted) {
-                    val indexManager = (application as FindAnyApp).container.indexManager
-                    val state by indexManager.state.collectAsStateWithLifecycle()
-                    var attempt by remember { mutableIntStateOf(0) }
-                    LaunchedEffect(attempt) {
+                    LaunchedEffect(Unit) {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            if (hasStorageAccess()) indexManager.ensureIndexed()
+                            if (hasStorageAccess()) container.indexManager.ensureIndexed()
                         }
                     }
-                    IndexScreen(state, onRetry = { attempt++ })
+                    SearchScreen(searchModel)
                 } else {
                     PermissionScreen(onRequestAccess = ::requestStorageAccess)
                 }

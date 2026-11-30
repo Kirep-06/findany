@@ -27,13 +27,17 @@ internal class IndexManager(
     private val mutableState = MutableStateFlow<IndexState>(IndexState.Preparing)
     val state = mutableState.asStateFlow()
 
-    suspend fun ensureIndexed() = mutex.withLock {
-        if (mutableState.value is IndexState.Ready) return@withLock
+    suspend fun ensureIndexed() = updateIndex(rebuild = false)
+
+    suspend fun refresh() = updateIndex(rebuild = true)
+
+    private suspend fun updateIndex(rebuild: Boolean) = mutex.withLock {
+        if (!rebuild && mutableState.value is IndexState.Ready) return@withLock
 
         mutableState.value = IndexState.Preparing
         val dao = database.fileDao()
         try {
-            if (dao.hasIndexedRoot(root.toString())) {
+            if (!rebuild && dao.hasIndexedRoot(root.toString())) {
                 mutableState.value = IndexState.Ready(dao.countFiles())
                 return@withLock
             }
@@ -43,6 +47,10 @@ internal class IndexManager(
             mutableState.value = IndexState.Scanning(fileCount)
             // The root stamp and every batch commit together so a retry never sees a partial index.
             database.withTransaction {
+                if (rebuild) {
+                    dao.clearEntries()
+                    dao.clearDirectoryStamps()
+                }
                 scanner.scan(root).collect { batch ->
                     dao.upsertEntries(batch.entries)
                     dao.upsertDirectoryStamps(batch.stamps)
