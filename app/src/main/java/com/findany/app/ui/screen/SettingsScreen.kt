@@ -1,8 +1,11 @@
 package com.findany.app.ui.screen
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,22 +25,20 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,20 +52,20 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.findany.app.R
 import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.ui.SearchViewModel
-import java.io.File
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.launch
 
-private enum class DirectoryList(@StringRes val addTitle: Int) {
-    Ignored(R.string.settings_add_ignored),
-    Bookmarks(R.string.search_add_bookmark),
-}
+private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+private const val SHIZUKU_MARKET_URI = "market://details?id=$SHIZUKU_PACKAGE"
+private const val SHIZUKU_DOWNLOAD_URL = "https://shizuku.rikka.app/download/"
 
 @Composable
 internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
@@ -72,13 +73,20 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
     val count by model.fileCount.collectAsStateWithLifecycle()
     val lastScan by model.lastScanTime.collectAsStateWithLifecycle()
     val ignored by model.ignoredDirectories.collectAsStateWithLifecycle()
-    val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
-    var editing by rememberSaveable { mutableStateOf<DirectoryList?>(null) }
-    val context = LocalContext.current
+    var pickingIgnored by rememberSaveable { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val rootName = stringResource(R.string.search_storage_root)
     val formattedScan = remember(lastScan) {
         if (lastScan > 0L) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(lastScan))
         else null
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) model.refreshShizukuStatus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     BackHandler(onBack = onBack)
@@ -123,10 +131,13 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
                 }
                 item { ShizukuSettings(model) }
                 item {
-                    SettingsGroup(stringResource(R.string.settings_ignored)) {
+                    SettingsGroup(
+                        title = stringResource(R.string.settings_ignored),
+                        subtitle = stringResource(R.string.settings_ignored_desc),
+                    ) {
                         SettingsRow(
                             stringResource(R.string.settings_add_ignored), icon = Icons.Default.Add,
-                            onClick = { editing = DirectoryList.Ignored },
+                            onClick = { pickingIgnored = true },
                         )
                         for (relative in ignored.sorted()) {
                             SettingsDivider()
@@ -138,32 +149,19 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
-                item {
-                    SettingsGroup(stringResource(R.string.search_bookmarks)) {
-                        SettingsRow(
-                            stringResource(R.string.search_add_bookmark), icon = Icons.Default.Add,
-                            onClick = { editing = DirectoryList.Bookmarks },
-                        )
-                        for (bookmark in bookmarks) {
-                            SettingsDivider()
-                            SettingsRow(bookmark.name, detail = model.relativePath(bookmark.path), icon = Icons.Default.Star) {
-                                SettingsRemoveButton(stringResource(R.string.settings_remove_bookmark, bookmark.name)) {
-                                    model.setBookmark(File(bookmark.path), saved = false, fallbackName = rootName) {
-                                        Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
-    editing?.let { target ->
-        DirectoryDialog(
-            title = stringResource(target.addTitle),
-            onDismiss = { editing = null },
-            onAdd = { model.addDirectory(it, bookmark = target == DirectoryList.Bookmarks, fallbackName = rootName) },
+    if (pickingIgnored) {
+        DirectoryPickerSheet(
+            title = stringResource(R.string.settings_add_ignored),
+            model = model,
+            allowRoot = false,
+            confirmLabel = stringResource(R.string.directory_picker_confirm),
+            onDismiss = { pickingIgnored = false },
+            onConfirm = { dir ->
+                model.addDirectory(dir.path, bookmark = false, fallbackName = rootName)
+            },
         )
     }
 }
@@ -172,6 +170,7 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
 private fun ShizukuSettings(model: SearchViewModel) {
     val enabled by model.shizukuEnabled.collectAsStateWithLifecycle()
     val status by model.shizukuStatus.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val title = stringResource(R.string.settings_shizuku_toggle)
     val (label, guide) = when (status) {
         ShizukuStatus.NotInstalled -> R.string.shizuku_not_installed to R.string.shizuku_install_guide
@@ -188,39 +187,119 @@ private fun ShizukuSettings(model: SearchViewModel) {
             )
         }
         SettingsDivider()
-        Row(
+        Column(
             Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val colors = MaterialTheme.colorScheme
-                Surface(
-                    color = if (status == ShizukuStatus.Ready) colors.primaryContainer else colors.surfaceVariant,
-                    contentColor = if (status == ShizukuStatus.Ready) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(label), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium)
-                }
-                Text(stringResource(guide), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            val colors = MaterialTheme.colorScheme
+            Surface(
+                color = if (status == ShizukuStatus.Ready) colors.primaryContainer else colors.surfaceVariant,
+                contentColor = if (status == ShizukuStatus.Ready) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                shape = CircleShape,
+            ) {
+                Text(
+                    stringResource(label),
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
-            if (enabled && status == ShizukuStatus.Unauthorized) {
-                TextButton(onClick = model::requestShizukuPermission) {
-                    Text(stringResource(R.string.shizuku_grant))
+            Text(stringResource(guide), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            when (status) {
+                ShizukuStatus.NotInstalled -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { openShizukuStore(context) },
+                            shape = CircleShape,
+                        ) {
+                            Text(stringResource(R.string.shizuku_open_store))
+                        }
+                        OutlinedButton(
+                            onClick = { openExternalUrl(context, SHIZUKU_DOWNLOAD_URL) },
+                            shape = CircleShape,
+                        ) {
+                            Text(stringResource(R.string.shizuku_open_website))
+                        }
+                    }
                 }
+                ShizukuStatus.NotRunning -> {
+                    FilledTonalButton(
+                        onClick = { launchShizukuApp(context) },
+                        shape = CircleShape,
+                    ) {
+                        Text(stringResource(R.string.shizuku_open_app))
+                    }
+                }
+                ShizukuStatus.Unauthorized -> {
+                    FilledTonalButton(
+                        onClick = {
+                            if (!enabled) model.setShizukuEnabled(true)
+                            model.requestShizukuPermission()
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Text(stringResource(R.string.shizuku_grant))
+                    }
+                }
+                ShizukuStatus.Ready -> Unit
             }
         }
     }
 }
 
+private fun openShizukuStore(context: Context) {
+    val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_MARKET_URI))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(marketIntent)
+    } catch (_: ActivityNotFoundException) {
+        openExternalUrl(context, SHIZUKU_DOWNLOAD_URL)
+    } catch (_: SecurityException) {
+        openExternalUrl(context, SHIZUKU_DOWNLOAD_URL)
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.shizuku_action_unavailable, Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, R.string.shizuku_action_unavailable, Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun launchShizukuApp(context: Context) {
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+    if (launchIntent == null) {
+        openShizukuStore(context)
+        return
+    }
+    try {
+        context.startActivity(launchIntent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.shizuku_action_unavailable, Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, R.string.shizuku_action_unavailable, Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+private fun SettingsGroup(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             title, Modifier.padding(start = 12.dp),
             style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (subtitle != null) {
+            Text(
+                subtitle,
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Surface(
             Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.surface,
@@ -276,52 +355,4 @@ private fun SettingsRemoveButton(description: String, onClick: () -> Unit) {
     IconButton(onClick = onClick) {
         Icon(Icons.Default.Delete, description, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-@Composable
-private fun DirectoryDialog(title: String, onDismiss: () -> Unit, onAdd: suspend (String) -> Boolean) {
-    var path by rememberSaveable { mutableStateOf("") }
-    var error by rememberSaveable { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(title) },
-        text = {
-            TextField(
-                value = path,
-                onValueChange = {
-                    path = it
-                    error = false
-                },
-                label = { Text(stringResource(R.string.settings_directory_path)) },
-                placeholder = { Text("/Download") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                enabled = !saving,
-                isError = error,
-                supportingText = if (error) {
-                    { Text(stringResource(R.string.settings_invalid_directory)) }
-                } else null,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = path.isNotBlank() && !saving,
-                onClick = {
-                    saving = true
-                    scope.launch {
-                        error = !onAdd(path)
-                        saving = false
-                        if (!error) onDismiss()
-                    }
-                },
-            ) { Text(stringResource(R.string.settings_add)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) {
-                Text(stringResource(android.R.string.cancel))
-            }
-        },
-    )
 }

@@ -30,12 +30,14 @@
     <string name="search_paste">粘贴路径</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_paste_invalid">剪贴板中没有存储路径。</string>
-    <string name="search_shortcuts">常用目录</string>
-    <string name="search_bookmarks">书签</string>
-    <string name="search_show_shortcuts">查看常用目录与书签</string>
-    <string name="search_add_bookmark">收藏目录</string>
+    <string name="search_bookmarks">收藏目录</string>
+    <string name="search_add_bookmark">添加收藏</string>
     <string name="search_remove_bookmark">取消收藏</string>
-    <string name="search_bookmark_failed">无法更新书签。</string>
+    <string name="search_bookmark_failed">无法更新收藏目录。</string>
+    <string name="bookmarks_empty">暂无收藏目录。可点右上角「添加收藏」，或在浏览任意目录时点击星标收藏。</string>
+    <string name="directory_picker_empty">此目录下没有子文件夹</string>
+    <string name="directory_picker_select_subfolder">请进入要忽略的子文件夹，不能忽略整个内部存储。</string>
+    <string name="directory_picker_confirm">选择此目录</string>
     <string name="search_storage_root">内部存储</string>
     <string name="search_parent">返回上一级目录</string>
     <string name="search_no_results">未找到匹配的文件</string>
@@ -71,12 +73,11 @@
     <string name="settings_never_scanned">尚未完成扫描</string>
     <string name="settings_rebuild">全量重建索引</string>
     <string name="settings_ignored">忽略目录</string>
+    <string name="settings_ignored_desc">忽略的目录及其子目录不会进入索引，也不会出现在搜索结果中，可用于屏蔽缓存或杂乱文件夹。</string>
     <string name="settings_add_ignored">添加忽略目录</string>
     <string name="settings_remove_ignored">取消忽略 %1$s</string>
-    <string name="settings_remove_bookmark">移除书签 %1$s</string>
-    <string name="settings_directory_path">存储目录路径</string>
-    <string name="settings_invalid_directory">请输入可访问的目录路径。</string>
-    <string name="settings_add">添加</string>
+    <string name="settings_remove_bookmark">移除收藏 %1$s</string>
+    <string name="settings_invalid_directory">无法添加此目录。</string>
     <string name="settings_shizuku">聊天文件</string>
     <string name="settings_shizuku_toggle">微信/QQ 聊天目录索引（需 Shizuku）</string>
     <string name="shizuku_not_installed">未安装</string>
@@ -88,5 +89,9 @@
     <string name="shizuku_permission_guide">开启索引后授权 FindAny，也可在 Shizuku 内管理授权。</string>
     <string name="shizuku_offline_guide">FindAny 在本机读取微信和 QQ 下载目录，中转副本保留最多 24 小时。</string>
     <string name="shizuku_grant">请求授权</string>
+    <string name="shizuku_open_store">应用商店</string>
+    <string name="shizuku_open_website">官方下载</string>
+    <string name="shizuku_open_app">打开 Shizuku</string>
+    <string name="shizuku_action_unavailable">无法在当前设备打开此链接或应用。</string>
     <string name="shizuku_file_unavailable">无法访问聊天文件，请确认文件仍存在且 Shizuku 已就绪。</string>
 </resources>

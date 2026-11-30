@@ -9,7 +9,6 @@ import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.data.db.searchTokens
 import com.findany.app.data.indexer.FileCategory
-import com.findany.app.data.indexer.commonStorageDirectories
 import com.findany.app.data.indexer.fileExtension
 import com.findany.app.data.shizuku.ShizukuClient
 import com.findany.app.data.shizuku.ShizukuFileRelay
@@ -116,11 +115,30 @@ internal class FileSearchRepository(
             PathResult(entries.sortedWith(directoryOrder), directory = file)
         }
 
-    suspend fun existingShortcuts(): List<BookmarkEntity> = withContext(Dispatchers.IO) {
-        commonStorageDirectories.mapNotNull { relative ->
-            val file = paths.resolveInput("/$relative") ?: return@mapNotNull null
-            if (file.isDirectory) BookmarkEntity(file.path, relative) else null
-        }
+    suspend fun listSubdirectories(input: String): Pair<File, List<File>>? = withContext(Dispatchers.IO) {
+        val target = if (input.isBlank()) paths.resolveInput("/") else paths.resolveInput(input)
+        val directory = target?.takeIf { whitelist.rootFor(it.toPath(), allowRoot = true) == null && it.isDirectory }
+            ?: return@withContext null
+        val context = coroutineContext
+        val children = buildList {
+            Files.newDirectoryStream(directory.toPath()).use { stream ->
+                for (child in stream) {
+                    context.ensureActive()
+                    val name = child.fileName?.toString() ?: continue
+                    if (name.startsWith('.')) continue
+                    if (whitelist.rootFor(child, allowRoot = true) != null) continue
+                    val attrs = try {
+                        Files.readAttributes(child, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+                    } catch (_: IOException) {
+                        continue
+                    } catch (_: SecurityException) {
+                        continue
+                    }
+                    if (attrs.isDirectory) add(child.toFile())
+                }
+            }
+        }.sortedBy { it.name.lowercase() }
+        directory to children
     }
 
     suspend fun setBookmark(directory: File, name: String, saved: Boolean) {

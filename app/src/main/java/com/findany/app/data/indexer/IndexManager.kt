@@ -65,6 +65,8 @@ internal class IndexManager(
 
     fun requestShizukuPermission() = shizuku.requestPermission()
 
+    fun refreshShizukuStatus() = shizuku.refreshStatus()
+
     suspend fun setShizukuEnabled(enabled: Boolean) = shizukuSettingsMutex.withLock {
         preferences.setShizukuEnabled(enabled)
         if (enabled) {

@@ -34,12 +34,14 @@
     <string name="search_paste">Paste path</string>
     <string name="search_clear">Clear search</string>
     <string name="search_paste_invalid">Clipboard has no storage path.</string>
-    <string name="search_shortcuts">Common folders</string>
     <string name="search_bookmarks">Bookmarks</string>
-    <string name="search_show_shortcuts">Show folders and bookmarks</string>
     <string name="search_add_bookmark">Bookmark folder</string>
     <string name="search_remove_bookmark">Remove bookmark</string>
     <string name="search_bookmark_failed">Unable to update the bookmark.</string>
+    <string name="bookmarks_empty">No bookmarked folders yet. Tap "Bookmark folder" above or star any folder while browsing.</string>
+    <string name="directory_picker_empty">No subfolders in this directory</string>
+    <string name="directory_picker_select_subfolder">Open a subfolder to ignore. Internal storage root cannot be ignored.</string>
+    <string name="directory_picker_confirm">Select this folder</string>
     <string name="search_storage_root">Internal storage</string>
     <string name="search_parent">Open parent folder</string>
     <string name="search_no_results">No matching files</string>
@@ -75,12 +77,11 @@
     <string name="settings_never_scanned">No completed scan</string>
     <string name="settings_rebuild">Rebuild index</string>
     <string name="settings_ignored">Ignored folders</string>
+    <string name="settings_ignored_desc">Ignored folders and their subfolders are skipped during indexing and excluded from search results.</string>
     <string name="settings_add_ignored">Add ignored folder</string>
     <string name="settings_remove_ignored">Stop ignoring %1$s</string>
     <string name="settings_remove_bookmark">Remove bookmark %1$s</string>
-    <string name="settings_directory_path">Storage folder path</string>
-    <string name="settings_invalid_directory">Enter a path to an available folder.</string>
-    <string name="settings_add">Add</string>
+    <string name="settings_invalid_directory">This folder cannot be added.</string>
     <string name="settings_shizuku">Chat files</string>
     <string name="settings_shizuku_toggle">Index WeChat and QQ chat folders (requires Shizuku)</string>
     <string name="shizuku_not_installed">Shizuku not installed</string>
@@ -92,5 +93,9 @@
     <string name="shizuku_permission_guide">Turn on chat indexing and grant FindAny access. You can also grant access in Shizuku.</string>
     <string name="shizuku_offline_guide">FindAny reads the WeChat and QQ download folders locally and keeps temporary copies for up to 24 hours.</string>
     <string name="shizuku_grant">Grant access</string>
+    <string name="shizuku_open_store">App store</string>
+    <string name="shizuku_open_website">Official download</string>
+    <string name="shizuku_open_app">Open Shizuku</string>
+    <string name="shizuku_action_unavailable">Unable to open the link or app on this device.</string>
     <string name="shizuku_file_unavailable">Chat file unavailable. Check that it still exists and Shizuku is ready.</string>
 </resources>

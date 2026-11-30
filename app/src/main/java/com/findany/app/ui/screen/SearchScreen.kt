@@ -94,20 +94,21 @@ internal fun SearchScreen(
     val filter by model.filter.collectAsStateWithLifecycle()
     val latest by model.results.collectAsStateWithLifecycle()
     val result = latest?.takeIf { it.query == query && it.filter == filter }
-    val shortcuts by model.shortcuts.collectAsStateWithLifecycle()
     val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
     val indexState by model.indexState.collectAsStateWithLifecycle()
     val indexedCount by model.fileCount.collectAsStateWithLifecycle()
     val selection by model.selection.collectAsStateWithLifecycle()
     val selectedPaths = remember(selection) { selection.mapTo(HashSet()) { it.path } }
     var actionsEntry by remember { mutableStateOf<FileEntryEntity?>(null) }
+    var bookmarksOpen by remember { mutableStateOf(false) }
+    var pickingBookmark by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val directory = result?.directory
     val parent = directory?.parentFile?.takeIf { model.relativePath(directory.path) != "/" }
-    val showHome = query.isBlank()
+    val rootName = stringResource(R.string.search_storage_root)
     val navigate: (String) -> Unit = { path ->
         keyboard?.hide()
         model.setQuery(path)
@@ -130,8 +131,8 @@ internal fun SearchScreen(
                     open()
                 }
             }) {
-                navigate("")
-                scope.launch { list.scrollToItem(0) }
+                keyboard?.hide()
+                bookmarksOpen = true
             }
             SearchField(
                 value = query,
@@ -150,22 +151,9 @@ internal fun SearchScreen(
                 state = list,
                 contentPadding = PaddingValues(top = 2.dp, bottom = 4.dp),
             ) {
-                if (showHome && (shortcuts.isNotEmpty() || bookmarks.isNotEmpty())) {
-                    item(key = "shortcuts") {
-                        DirectoryShortcuts(
-                            shortcuts, bookmarks, model::relativePath, navigate,
-                            onRemove = { path ->
-                                model.setBookmark(File(path), saved = false, fallbackName = "") {
-                                    Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                        )
-                    }
-                }
                 if (directory != null) {
                     item(key = "location") {
                         val saved = bookmarks.any { it.path == directory.path }
-                        val rootName = stringResource(R.string.search_storage_root)
                         DirectoryHeader(
                             model.relativePath(directory.path), saved,
                             onParent = parent?.let { { navigate(it.path) } },
@@ -246,6 +234,37 @@ internal fun SearchScreen(
             onShowFolder = { navigate(entry.parentPath) },
         )
     }
+
+    if (bookmarksOpen) {
+        BookmarksSheet(
+            bookmarks = bookmarks,
+            relativePath = model::relativePath,
+            onDismiss = { bookmarksOpen = false },
+            onSelect = navigate,
+            onRemove = { path ->
+                model.setBookmark(File(path), saved = false, fallbackName = rootName) {
+                    Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAddClick = {
+                bookmarksOpen = false
+                pickingBookmark = true
+            },
+        )
+    }
+
+    if (pickingBookmark) {
+        DirectoryPickerSheet(
+            title = stringResource(R.string.search_add_bookmark),
+            model = model,
+            allowRoot = true,
+            confirmLabel = stringResource(R.string.directory_picker_confirm),
+            onDismiss = { pickingBookmark = false },
+            onConfirm = { dir ->
+                model.addDirectory(dir.path, bookmark = true, fallbackName = rootName)
+            },
+        )
+    }
 }
 
 @Composable
@@ -253,7 +272,7 @@ private fun SearchTopBar(
     state: IndexState,
     picker: PickerSelection?,
     onSettings: (() -> Unit)?,
-    onShowShortcuts: () -> Unit,
+    onOpenBookmarks: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -285,8 +304,8 @@ private fun SearchTopBar(
         }
         Surface(shape = CircleShape, shadowElevation = 1.dp) {
             if (picker == null) {
-                IconButton(onClick = onShowShortcuts) {
-                    Icon(Icons.Default.Star, stringResource(R.string.search_show_shortcuts))
+                IconButton(onClick = onOpenBookmarks) {
+                    Icon(Icons.Default.Star, stringResource(R.string.search_bookmarks))
                 }
             } else {
                 IconButton(onClick = picker.onCancel) {

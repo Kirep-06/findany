@@ -12,7 +12,6 @@ import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.searchTokens
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.IndexManager
-import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.indexer.isIgnoredDirectory
 import com.findany.app.data.repository.FileSearchRepository
 import com.findany.app.provider.PickerMimeFilter
@@ -30,7 +29,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -82,10 +80,6 @@ internal class SearchViewModel(
     val shizukuStatus = indexManager.shizukuStatus
     val fileCount = repository.fileCount.stateIn(viewModelScope, Sharing, 0L)
     val bookmarks = repository.bookmarks.stateIn(viewModelScope, Sharing, emptyList())
-
-    val shortcuts = indexState.map { it is IndexState.Ready }.distinctUntilChanged().map {
-        storageOperation { repository.existingShortcuts() }.orEmpty()
-    }.stateIn(viewModelScope, Sharing, emptyList())
 
     val results = filter.flatMapLatest { selected ->
         val mime = pickerMime.takeIf { selected == SearchFilter.RequestedType }
@@ -171,6 +165,11 @@ internal class SearchViewModel(
     }
 
     fun requestShizukuPermission() = indexManager.requestShizukuPermission()
+
+    fun refreshShizukuStatus() = indexManager.refreshShizukuStatus()
+
+    suspend fun listSubdirectories(path: String): Pair<File, List<File>>? =
+        storageOperation { repository.listSubdirectories(path) }
 
     suspend fun uriForAction(context: Context, entry: FileEntryEntity): Uri? =
         storageOperation { repository.uriForAction(context, entry) }
