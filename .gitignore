@@ -1,0 +1,30 @@
+# 本地设计文档与 Agent 规范（不提交到 Git 历史）
+AGENTS.md
+docs/
+
+# Gradle & Android 构建产物
+.gradle/
+build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 本地环境与签名密钥（严禁提交）
+local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# Android Studio / IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+
+# 系统与临时文件
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

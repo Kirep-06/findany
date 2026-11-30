@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="permission_title">授权访问存储</string>
+    <string name="permission_body">FindAny 完全离线运行，仅使用存储权限在本机建立文件名与文件属性索引。</string>
+    <string name="permission_action">去授权</string>
+    <string name="permission_settings_unavailable">此设备无法打开存储权限设置。</string>
+    <string name="index_preparing">正在准备本地索引</string>
+    <string name="index_scanning">正在索引内部存储</string>
+    <string name="index_ready">索引已就绪</string>
+    <string name="index_failed">无法建立本地索引</string>
+    <string name="index_retry">重试</string>
+    <plurals name="index_file_count">
+        <item quantity="other">已索引 %1$,d 个文件</item>
+    </plurals>
+    <plurals name="index_skipped">
+        <item quantity="other">已跳过 %1$,d 个无法访问的项目</item>
+    </plurals>
+</resources>

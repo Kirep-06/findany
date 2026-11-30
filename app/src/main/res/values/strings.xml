@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">FindAny</string>
+    <string name="permission_title">Allow storage access</string>
+    <string name="permission_body">FindAny works entirely offline and uses storage access to build a local index of file names and metadata.</string>
+    <string name="permission_action">Allow access</string>
+    <string name="permission_settings_unavailable">Unable to open storage settings on this device.</string>
+    <string name="index_preparing">Preparing the local index</string>
+    <string name="index_scanning">Indexing internal storage</string>
+    <string name="index_ready">Index ready</string>
+    <string name="index_failed">Unable to build the local index</string>
+    <string name="index_retry">Retry</string>
+    <plurals name="index_file_count">
+        <item quantity="one">%1$,d file indexed</item>
+        <item quantity="other">%1$,d files indexed</item>
+    </plurals>
+    <plurals name="index_skipped">
+        <item quantity="one">%1$,d inaccessible item skipped</item>
+        <item quantity="other">%1$,d inaccessible items skipped</item>
+    </plurals>
+</resources>

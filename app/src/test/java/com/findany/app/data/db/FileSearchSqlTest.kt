@@ -1,0 +1,82 @@
+package com.findany.app.data.db
+
+import java.sql.Connection
+import java.sql.DriverManager
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+
+class FileSearchSqlTest {
+    private lateinit var database: Connection
+
+    @Before
+    fun createTable() {
+        database = DriverManager.getConnection("jdbc:sqlite::memory:")
+        database.createStatement().use { statement ->
+            statement.execute(
+                """
+                CREATE TABLE file_entries (
+                    path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER
+                )
+                """.trimIndent(),
+            )
+            statement.executeUpdate(
+                """
+                INSERT INTO file_entries VALUES
+                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0),
+                    ('/Documents/简历.txt', '简历.txt', 40, 0),
+                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0),
+                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1),
+                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0),
+                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0)
+                """.trimIndent(),
+            )
+        }
+    }
+
+    @After
+    fun closeTable() {
+        database.close()
+    }
+
+    @Test
+    fun combinesLiteralChineseAndCaseInsensitiveTokensInModifiedTimeOrder() {
+        assertEquals(
+            listOf("/Download/2026前端简历.PDF", "/Download/旧简历.pdf"),
+            search("  简历\tPDF  "),
+        )
+        assertEquals(listOf("/Download/100%_ok.txt"), search("%_"))
+        assertEquals(emptyList<String>(), search("简历不存在"))
+    }
+
+    @Test
+    fun blankInputReturnsAtMost200FilesInModifiedTimeOrder() {
+        database.createStatement().use { statement ->
+            repeat(200) {
+                statement.addBatch("INSERT INTO file_entries VALUES ('/file-$it', 'file-$it', 0, 0)")
+            }
+            statement.executeBatch()
+        }
+        val results = search("  ")
+        assertEquals(200, results.size)
+        assertEquals("/Documents/简历.txt", results.first())
+    }
+
+    @Test
+    fun limitsInputToFiveTokens() {
+        assertEquals(listOf("a", "b", "c", "d", "e"), searchTokens("A b c d e f"))
+    }
+
+    private fun search(input: String): List<String> {
+        val tokens = searchTokens(input)
+        return database.prepareStatement(FILE_NAME_SEARCH).use { statement ->
+            repeat(5) { index -> statement.setString(index + 1, tokens.getOrNull(index)) }
+            statement.executeQuery().use { results ->
+                buildList {
+                    while (results.next()) add(results.getString("path"))
+                }
+            }
+        }
+    }
+}
