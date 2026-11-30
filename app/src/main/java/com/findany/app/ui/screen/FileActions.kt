@@ -8,7 +8,6 @@ import android.content.Intent
 import android.os.Build
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,12 +41,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.provider.fileMimeType
 import com.findany.app.ui.SearchViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,7 +125,7 @@ private fun FileDetails(entry: FileEntryEntity) {
     SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DetailValue(R.string.file_detail_path, entry.path)
-            DetailValue(R.string.file_detail_type, mimeType(entry.extension))
+            DetailValue(R.string.file_detail_type, fileMimeType(entry.extension))
             DetailValue(R.string.file_detail_size, Formatter.formatShortFileSize(context, entry.size))
             DetailValue(R.string.file_detail_modified, date)
         }
@@ -160,24 +157,13 @@ internal suspend fun launchFileIntent(
     entry: FileEntryEntity,
     share: Boolean,
 ) {
-    val file = model.fileForAction(entry)
-    val uri = file?.let {
-        withContext(Dispatchers.IO) {
-            try {
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: SecurityException) {
-                null
-            }
-        }
-    }
+    val uri = model.uriForAction(context, entry)
     if (uri == null) {
         Toast.makeText(context, R.string.file_unavailable, Toast.LENGTH_SHORT).show()
         return
     }
 
-    val type = mimeType(entry.extension)
+    val type = fileMimeType(entry.extension)
     val intent = if (share) {
         Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
     } else {
@@ -194,6 +180,3 @@ internal suspend fun launchFileIntent(
         Toast.makeText(context, R.string.file_handler_unavailable, Toast.LENGTH_SHORT).show()
     }
 }
-
-private fun mimeType(extension: String): String =
-    MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"

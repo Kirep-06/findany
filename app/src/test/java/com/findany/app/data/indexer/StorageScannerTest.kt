@@ -49,4 +49,22 @@ class StorageScannerTest {
     fun missingRootFailsTheScan() = runBlocking<Unit> {
         StorageScanner().scan(temporaryFolder.root.toPath().resolve("missing")).toList()
     }
+
+    @Test
+    fun quickScanFindsTheDirectFilesFromEachCommonDirectory() = runBlocking {
+        val root = temporaryFolder.root.toPath()
+        val expected = listOf("Download", "Download/WeiXin", "Documents", "DCIM/Screenshots").map {
+            Files.createFile(Files.createDirectories(root.resolve(it)).resolve("new.pdf")).toString()
+        }.toSet()
+        Files.createFile(Files.createDirectories(root.resolve("Download/unrelated")).resolve("ignored.pdf"))
+        Files.createFile(Files.createDirectories(root.resolve("DCIM/Camera")).resolve("ignored.jpg"))
+
+        val scanner = StorageScanner()
+        val files = commonStorageDirectories.flatMap { directory ->
+            scanner.scanCommonDirectory(root, directory).toList().flatMap { it.entries }
+        }.filterNot { it.isDir }
+        assertEquals(expected, files.map { it.path }.toSet())
+        assertEquals(expected.size, files.size)
+        assertTrue(scanner.scanCommonDirectory(root, "missing").toList().isEmpty())
+    }
 }

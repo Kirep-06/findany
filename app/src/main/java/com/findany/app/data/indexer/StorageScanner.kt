@@ -5,6 +5,7 @@ import com.findany.app.data.db.FileEntryEntity
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.flowOn
 
 private const val BATCH_SIZE = 500
 private val ignoredAndroidDirectories = setOf("data", "obb", "media")
+internal val commonStorageDirectories = listOf("Download", "Download/WeiXin", "Documents", "DCIM/Screenshots")
 
 internal fun isIgnoredDirectory(relativePath: Path): Boolean {
     return relativePath.any { it.toString().startsWith('.') } ||
@@ -32,7 +34,11 @@ internal data class ScanBatch(
 )
 
 internal class StorageScanner {
-    fun scan(root: Path) = channelFlow {
+    fun scan(root: Path) = scan(root, root, Int.MAX_VALUE)
+
+    fun scanCommonDirectory(root: Path, relativePath: String) = scan(root, root.resolve(relativePath), 1)
+
+    private fun scan(root: Path, start: Path, maxDepth: Int) = channelFlow {
         val context = coroutineContext
         var entries = ArrayList<FileEntryEntity>(BATCH_SIZE)
         var stamps = ArrayList<DirectoryStampEntity>()
@@ -66,8 +72,16 @@ internal class StorageScanner {
             if (entries.size == BATCH_SIZE) sendBatch()
         }
 
-        if (!Files.isDirectory(root)) throw IOException("Storage root is unavailable")
-        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+        if (start != root) {
+            // Check every component so a linked parent cannot redirect a quick scan.
+            var directory = root
+            for (part in root.relativize(start)) {
+                directory = directory.resolve(part)
+                if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return@channelFlow
+            }
+        }
+        if (!Files.isDirectory(start)) throw IOException("Storage root is unavailable")
+        Files.walkFileTree(start, emptySet(), maxDepth, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
                 context.ensureActive()
                 if (dir != root && isIgnoredDirectory(root.relativize(dir))) {
@@ -80,14 +94,14 @@ internal class StorageScanner {
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 context.ensureActive()
-                if (file == root) throw IOException("Storage root is not a traversable directory")
+                if (file == start) throw IOException("Storage path is not a traversable directory")
                 if (attrs.isRegularFile) addEntry(file, attrs)
                 return FileVisitResult.CONTINUE
             }
 
             override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
                 context.ensureActive()
-                if (file == root) throw exc
+                if (file == start) throw exc
                 if (!isIgnoredDirectory(root.relativize(file))) skipped++
                 return FileVisitResult.CONTINUE
             }
@@ -95,7 +109,7 @@ internal class StorageScanner {
             override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
                 context.ensureActive()
                 if (exc != null) {
-                    if (dir == root) throw exc
+                    if (dir == start) throw exc
                     skipped++
                 }
                 return FileVisitResult.CONTINUE

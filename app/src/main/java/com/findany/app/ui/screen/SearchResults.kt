@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -180,8 +182,10 @@ internal fun SearchResultRow(
     first: Boolean,
     last: Boolean,
     focused: Boolean,
+    checked: Boolean?,
+    enabled: Boolean,
     onOpen: () -> Unit,
-    onMore: () -> Unit,
+    onMore: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val top = if (first) 28.dp else 0.dp
@@ -204,7 +208,18 @@ internal fun SearchResultRow(
         }
         "$parentPath · $size · $modified"
     }
-    val moreLabel = stringResource(R.string.file_more, entry.name)
+    val moreLabel = if (onMore != null) stringResource(R.string.file_more, entry.name) else null
+    val rowAction = if (checked != null) {
+        Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onOpen() })
+    } else {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onOpen,
+            onLongClick = onMore,
+            onLongClickLabel = moreLabel,
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -215,12 +230,7 @@ internal fun SearchResultRow(
     ) {
         Column {
             Row(
-                Modifier.fillMaxWidth().combinedClickable(
-                    role = Role.Button,
-                    onClick = onOpen,
-                    onLongClick = onMore.takeUnless { entry.isDir },
-                    onLongClickLabel = moreLabel.takeUnless { entry.isDir },
-                ).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().then(rowAction).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -245,7 +255,9 @@ internal fun SearchResultRow(
                         style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!entry.isDir) {
+                if (checked != null) {
+                    Checkbox(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.size(44.dp))
+                } else if (onMore != null) {
                     IconButton(onClick = onMore) {
                         Icon(Icons.Default.MoreVert, moreLabel, tint = colors.onSurfaceVariant)
                     }

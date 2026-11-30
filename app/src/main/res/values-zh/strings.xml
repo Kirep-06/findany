@@ -18,6 +18,14 @@
     <string name="filter_videos">视频</string>
     <string name="filter_apk">APK</string>
     <string name="filter_archives">压缩包</string>
+    <string name="filter_requested_type">请求的类型</string>
+    <string name="picker_title">选择文件</string>
+    <string name="picker_single">单选</string>
+    <string name="picker_multiple">可多选</string>
+    <string name="picker_cancel">取消选择</string>
+    <plurals name="picker_confirm">
+        <item quantity="other">确定（已选 %1$d 个）</item>
+    </plurals>
     <string name="search_placeholder">搜索文件名或粘贴路径</string>
     <string name="search_paste">粘贴路径</string>
     <string name="search_clear">清空搜索</string>

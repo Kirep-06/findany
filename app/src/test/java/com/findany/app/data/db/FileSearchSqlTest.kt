@@ -17,20 +17,21 @@ class FileSearchSqlTest {
             statement.execute(
                 """
                 CREATE TABLE file_entries (
-                    path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER, category INTEGER
+                    path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER,
+                    category INTEGER, extension TEXT
                 )
                 """.trimIndent(),
             )
             statement.executeUpdate(
                 """
                 INSERT INTO file_entries VALUES
-                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0, 1),
-                    ('/Documents/简历.txt', '简历.txt', 40, 0, 1),
-                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0, 1),
-                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1, 0),
-                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0, 1),
-                    ('/Download/简历.jpg', '简历.jpg', 25, 0, 2),
-                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0, 1)
+                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0, 1, 'pdf'),
+                    ('/Documents/简历.txt', '简历.txt', 40, 0, 1, 'txt'),
+                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0, 1, 'pdf'),
+                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1, 0, ''),
+                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0, 1, 'txt'),
+                    ('/Download/简历.jpg', '简历.jpg', 25, 0, 2, 'jpg'),
+                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0, 1, 'txt')
                 """.trimIndent(),
             )
         }
@@ -55,7 +56,7 @@ class FileSearchSqlTest {
     fun blankInputReturnsAtMost200FilesInModifiedTimeOrder() {
         database.createStatement().use { statement ->
             repeat(200) {
-                statement.addBatch("INSERT INTO file_entries VALUES ('/file-$it', 'file-$it', 0, 0, 0)")
+                statement.addBatch("INSERT INTO file_entries VALUES ('/file-$it', 'file-$it', 0, 0, 0, '')")
             }
             statement.executeBatch()
         }
@@ -79,12 +80,36 @@ class FileSearchSqlTest {
         assertEquals(listOf("/Download/2026前端简历.PDF"), search("简历 pdf", category = 1, modifiedSince = 30L))
     }
 
-    private fun search(input: String, category: Int? = null, modifiedSince: Long? = null): List<String> {
+    @Test
+    fun matchesWholeExtensionsBeforeApplyingTheResultLimit() {
+        database.createStatement().use { statement ->
+            repeat(200) {
+                statement.addBatch("INSERT INTO file_entries VALUES ('/new-$it', 'new-$it', 99, 0, 0, '')")
+            }
+            statement.executeBatch()
+        }
+        assertEquals(
+            listOf("/Download/2026前端简历.PDF", "/Download/旧简历.pdf"),
+            search("", extensions = "/pdf/"),
+        )
+        assertEquals(listOf("/Download/简历.jpg"), search("简历", category = 2, extensions = "/pdf/jpg/"))
+        assertEquals(emptyList<String>(), search("", extensions = "/pdfx/"))
+        assertEquals(emptyList<String>(), search("", extensions = ""))
+        assertEquals(200, search("", extensions = "//").size)
+    }
+
+    private fun search(
+        input: String,
+        category: Int? = null,
+        modifiedSince: Long? = null,
+        extensions: String? = null,
+    ): List<String> {
         val tokens = searchTokens(input)
         return database.prepareStatement(FILE_NAME_SEARCH).use { statement ->
             repeat(5) { index -> statement.setString(index + 1, tokens.getOrNull(index)) }
             statement.setObject(6, category)
             statement.setObject(7, modifiedSince)
+            statement.setString(8, extensions)
             statement.executeQuery().use { results ->
                 buildList {
                     while (results.next()) add(results.getString("path"))

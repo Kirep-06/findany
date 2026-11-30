@@ -15,6 +15,7 @@ internal const val FILE_NAME_SEARCH = """
       AND (:fifth IS NULL OR instr(nameLower, :fifth) > 0)
       AND (:category IS NULL OR category = :category)
       AND (:modifiedSince IS NULL OR lastModified >= :modifiedSince)
+      AND (:extensions IS NULL OR instr(:extensions, '/' || extension || '/') > 0)
     ORDER BY lastModified DESC, path ASC
     LIMIT 200
 """
@@ -45,6 +46,9 @@ abstract class FileDao {
     @Query("SELECT COUNT(*) FROM file_entries WHERE isDir = 0")
     abstract fun observeFileCount(): Flow<Long>
 
+    @Query("SELECT DISTINCT extension FROM file_entries WHERE isDir = 0")
+    abstract suspend fun indexedExtensions(): List<String>
+
     @Query("DELETE FROM file_entries")
     abstract suspend fun clearEntries()
 
@@ -67,6 +71,7 @@ abstract class FileDao {
         tokens: List<String>,
         category: Int?,
         modifiedSince: Long?,
+        extensions: String?,
     ): List<FileEntryEntity> {
         return searchByTokens(
             tokens.getOrNull(0),
@@ -76,6 +81,7 @@ abstract class FileDao {
             tokens.getOrNull(4),
             category,
             modifiedSince,
+            extensions,
         )
     }
 
@@ -88,5 +94,6 @@ abstract class FileDao {
         fifth: String?,
         category: Int?,
         modifiedSince: Long?,
+        extensions: String?,
     ): List<FileEntryEntity>
 }

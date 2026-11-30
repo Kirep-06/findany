@@ -21,6 +21,15 @@
     <string name="filter_videos">Videos</string>
     <string name="filter_apk">APK</string>
     <string name="filter_archives">Archives</string>
+    <string name="filter_requested_type">Requested types</string>
+    <string name="picker_title">Select files</string>
+    <string name="picker_single">Single selection</string>
+    <string name="picker_multiple">Multiple selection</string>
+    <string name="picker_cancel">Cancel selection</string>
+    <plurals name="picker_confirm">
+        <item quantity="one">Confirm (%1$d selected)</item>
+        <item quantity="other">Confirm (%1$d selected)</item>
+    </plurals>
     <string name="search_placeholder">Search file names or paste a path</string>
     <string name="search_paste">Paste path</string>
     <string name="search_clear">Clear search</string>

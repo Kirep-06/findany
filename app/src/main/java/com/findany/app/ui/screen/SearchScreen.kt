@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,8 +74,16 @@ import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+internal data class PickerSelection(
+    val allowMultiple: Boolean,
+    val returning: Boolean,
+    val onFileClick: (FileEntryEntity) -> Unit,
+    val onConfirm: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
 @Composable
-internal fun SearchScreen(model: SearchViewModel) {
+internal fun SearchScreen(model: SearchViewModel, picker: PickerSelection? = null) {
     val query by model.query.collectAsStateWithLifecycle()
     val filter by model.filter.collectAsStateWithLifecycle()
     val latest by model.results.collectAsStateWithLifecycle()
@@ -82,6 +92,8 @@ internal fun SearchScreen(model: SearchViewModel) {
     val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
     val indexState by model.indexState.collectAsStateWithLifecycle()
     val indexedCount by model.fileCount.collectAsStateWithLifecycle()
+    val selection by model.selection.collectAsStateWithLifecycle()
+    val selectedPaths = remember(selection) { selection.mapTo(HashSet()) { it.path } }
     var actionsEntry by remember { mutableStateOf<FileEntryEntity?>(null) }
     val list = rememberLazyListState()
     val context = LocalContext.current
@@ -94,7 +106,7 @@ internal fun SearchScreen(model: SearchViewModel) {
         keyboard?.hide()
         model.setQuery(path)
     }
-    val openFile: (FileEntryEntity) -> Unit = { entry ->
+    val openFile: (FileEntryEntity) -> Unit = picker?.onFileClick ?: { entry ->
         scope.launch { launchFileIntent(context, model, entry, share = false) }
     }
 
@@ -106,7 +118,7 @@ internal fun SearchScreen(model: SearchViewModel) {
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SearchTopBar(indexState) {
+            SearchTopBar(indexState, picker) {
                 navigate("")
                 scope.launch { list.scrollToItem(0) }
             }
@@ -121,7 +133,7 @@ internal fun SearchScreen(model: SearchViewModel) {
                     else Toast.makeText(context, R.string.search_paste_invalid, Toast.LENGTH_SHORT).show()
                 },
             )
-            FilterBar(filter, model::setFilter)
+            FilterBar(filter, model.pickerCategory, model.pickerMime?.label, model.pickerMime != null, model::setFilter)
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = list,
@@ -186,16 +198,31 @@ internal fun SearchScreen(model: SearchViewModel) {
                             first = index == 0,
                             last = index == result.entries.lastIndex,
                             focused = entry.path == result.focusedPath,
+                            checked = if (picker?.allowMultiple == true && !entry.isDir) {
+                                entry.path in selectedPaths
+                            } else null,
+                            enabled = picker?.returning != true,
                             onOpen = { if (entry.isDir) navigate(entry.path) else openFile(entry) },
-                            onMore = {
+                            onMore = if (picker == null && !entry.isDir) ({
                                 keyboard?.hide()
                                 actionsEntry = entry
-                            },
+                            }) else null,
                         )
                     }
                 }
             }
-            SearchStatusBar(indexState, indexedCount, result?.elapsedMs, model::refreshIndex)
+            if (picker?.allowMultiple == true) {
+                Button(
+                    onClick = { picker.onConfirm() },
+                    enabled = selection.isNotEmpty() && !picker.returning,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    shape = CircleShape,
+                ) {
+                    Text(pluralStringResource(R.plurals.picker_confirm, selection.size, selection.size))
+                }
+            } else {
+                SearchStatusBar(indexState, indexedCount, result?.elapsedMs, model::refreshIndex)
+            }
         }
     }
 
@@ -211,24 +238,44 @@ internal fun SearchScreen(model: SearchViewModel) {
 }
 
 @Composable
-private fun SearchTopBar(state: IndexState, onShowShortcuts: () -> Unit) {
+private fun SearchTopBar(state: IndexState, picker: PickerSelection?, onShowShortcuts: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.app_name),
+            stringResource(if (picker == null) R.string.app_name else R.string.picker_title),
             Modifier.weight(1f),
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        IndexBadge(state)
+        if (picker == null) {
+            IndexBadge(state)
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                Text(
+                    stringResource(if (picker.allowMultiple) R.string.picker_multiple else R.string.picker_single),
+                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
         Surface(shape = CircleShape, shadowElevation = 1.dp) {
-            IconButton(onClick = onShowShortcuts) {
-                Icon(Icons.Default.Star, stringResource(R.string.search_show_shortcuts))
+            if (picker == null) {
+                IconButton(onClick = onShowShortcuts) {
+                    Icon(Icons.Default.Star, stringResource(R.string.search_show_shortcuts))
+                }
+            } else {
+                IconButton(onClick = picker.onCancel) {
+                    Icon(Icons.Default.Clear, stringResource(R.string.picker_cancel))
+                }
             }
         }
     }
@@ -323,14 +370,29 @@ private fun SearchField(value: String, onValueChange: (String) -> Unit, onPaste:
 }
 
 @Composable
-private fun FilterBar(selected: SearchFilter, onSelect: (SearchFilter) -> Unit) {
+private fun FilterBar(
+    selected: SearchFilter,
+    requestedCategory: SearchFilter?,
+    requestedMimeLabel: String?,
+    hasRequestedMime: Boolean,
+    onSelect: (SearchFilter) -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val colors = MaterialTheme.colorScheme
-        SearchFilter.entries.forEach { filter ->
+        val filters = SearchFilter.entries.filter { it != SearchFilter.RequestedType && it != requestedCategory }
+        val visibleFilters = if (hasRequestedMime) {
+            listOf(SearchFilter.All, SearchFilter.RequestedType) + filters.drop(1)
+        } else filters
+        visibleFilters.forEach { filter ->
             val active = filter == selected
+            val label = if (filter == SearchFilter.RequestedType) {
+                requestedCategory?.let { stringResource(it.label) }
+                    ?: requestedMimeLabel
+                    ?: stringResource(filter.label)
+            } else stringResource(filter.label)
             Surface(
                 onClick = { onSelect(filter) },
                 modifier = Modifier.semantics { this.selected = active },
@@ -339,10 +401,11 @@ private fun FilterBar(selected: SearchFilter, onSelect: (SearchFilter) -> Unit) 
                 contentColor = if (active) colors.onPrimary else colors.onSurfaceVariant,
             ) {
                 Text(
-                    stringResource(filter.label),
-                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    label,
+                    Modifier.widthIn(max = 240.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -1,10 +1,14 @@
 package com.findany.app.data.repository
 
+import android.content.Context
+import android.net.Uri
 import com.findany.app.data.db.AppDatabase
 import com.findany.app.data.db.BookmarkEntity
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.indexer.FileCategory
+import com.findany.app.data.indexer.commonStorageDirectories
 import com.findany.app.data.indexer.fileExtension
+import com.findany.app.provider.SafeUriHelper
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -24,20 +28,30 @@ internal data class PathResult(
 
 internal class FileSearchRepository(database: AppDatabase, root: File) {
     private val paths = StoragePaths(root)
+    private val safeUris = SafeUriHelper(root)
     private val dao = database.fileDao()
 
     val indexChanges = database.invalidationTracker.createFlow("file_entries")
     val fileCount = dao.observeFileCount()
     val bookmarks = dao.observeBookmarks()
 
-    suspend fun searchNames(tokens: List<String>, category: Int?, modifiedSince: Long?) =
-        dao.searchFileNames(tokens, category, modifiedSince)
+    suspend fun searchNames(tokens: List<String>, category: Int?, modifiedSince: Long?, extensions: String?) =
+        dao.searchFileNames(tokens, category, modifiedSince, extensions)
 
-    suspend fun searchPath(input: String, category: Int?, modifiedSince: Long?): PathResult? =
+    suspend fun indexedExtensions() = dao.indexedExtensions()
+
+    suspend fun searchPath(
+        input: String,
+        category: Int?,
+        modifiedSince: Long?,
+        matchesExtension: ((String) -> Boolean)?,
+    ): PathResult? =
         withContext(Dispatchers.IO) {
             val file = paths.resolveInput(input) ?: return@withContext null
             val entry = readEntry(file.toPath()) ?: return@withContext null
-            if (!entry.isDir) return@withContext PathResult(listOf(entry))
+            if (!entry.isDir) {
+                return@withContext PathResult(listOf(entry).filter { matchesExtension?.invoke(it.extension) != false })
+            }
 
             val context = coroutineContext
             val entries = buildList {
@@ -46,7 +60,8 @@ internal class FileSearchRepository(database: AppDatabase, root: File) {
                         context.ensureActive()
                         val item = readEntry(child) ?: continue
                         if (item.isDir || ((category == null || item.category == category) &&
-                                (modifiedSince == null || item.lastModified >= modifiedSince))) {
+                                (modifiedSince == null || item.lastModified >= modifiedSince) &&
+                                matchesExtension?.invoke(item.extension) != false)) {
                             add(item)
                         }
                     }
@@ -56,7 +71,7 @@ internal class FileSearchRepository(database: AppDatabase, root: File) {
         }
 
     suspend fun existingShortcuts(): List<BookmarkEntity> = withContext(Dispatchers.IO) {
-        defaultDirectories.mapNotNull { relative ->
+        commonStorageDirectories.mapNotNull { relative ->
             val file = paths.resolveInput("/$relative") ?: return@mapNotNull null
             if (file.isDirectory) BookmarkEntity(file.path, relative) else null
         }
@@ -67,11 +82,13 @@ internal class FileSearchRepository(database: AppDatabase, root: File) {
         else dao.removeBookmark(directory.path)
     }
 
-    suspend fun fileForAction(entry: FileEntryEntity): File? = withContext(Dispatchers.IO) {
-        val file = paths.resolveFile(entry.path) ?: return@withContext null
-        if (Files.isRegularFile(file.toPath()) && Files.isReadable(file.toPath())) return@withContext file
-        if (Files.notExists(file.toPath())) dao.removeFile(entry.path, entry.lastModified, entry.size)
-        null
+    suspend fun uriForAction(context: Context, entry: FileEntryEntity): Uri? = withContext(Dispatchers.IO) {
+        val uri = safeUris.uriForFile(context, File(entry.path))
+        if (uri == null) {
+            val file = paths.resolveFile(entry.path) ?: return@withContext null
+            if (Files.notExists(file.toPath())) dao.removeFile(entry.path, entry.lastModified, entry.size)
+        }
+        uri
     }
 
     fun relativePath(path: String): String = paths.relativePath(path)
@@ -93,7 +110,6 @@ internal class FileSearchRepository(database: AppDatabase, root: File) {
     }
 
     private companion object {
-        val defaultDirectories = listOf("Download", "Download/WeiXin", "Documents", "DCIM/Screenshots")
         val directoryOrder = compareByDescending<FileEntryEntity> { it.isDir }
             .thenByDescending { it.lastModified }.thenBy { it.path }
     }

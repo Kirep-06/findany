@@ -16,8 +16,9 @@ local.properties
 *.keystore
 keystore.properties
 
-# Android Studio / IntelliJ IDEA
+# Android Studio / IntelliJ IDEA / VS Code
 .idea/
+.vscode/
 *.iml
 *.ipr
 *.iws

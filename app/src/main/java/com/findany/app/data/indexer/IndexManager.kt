@@ -31,6 +31,25 @@ internal class IndexManager(
 
     suspend fun refresh() = updateIndex(rebuild = true)
 
+    suspend fun refreshCommonDirectories() = mutex.withLock {
+        val dao = database.fileDao()
+        for (directory in commonStorageDirectories) {
+            try {
+                database.withTransaction {
+                    scanner.scanCommonDirectory(root, directory).collect { batch ->
+                        dao.upsertEntries(batch.entries)
+                    }
+                }
+            } catch (_: IOException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            } catch (_: SQLiteException) {
+                break
+            }
+        }
+    }
+
     private suspend fun updateIndex(rebuild: Boolean) = mutex.withLock {
         if (!rebuild && mutableState.value is IndexState.Ready) return@withLock
 
