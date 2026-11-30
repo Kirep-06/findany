@@ -43,7 +43,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
                 .add(Root.COLUMN_DOCUMENT_ID, rootId)
                 .add(Root.COLUMN_TITLE, app.getString(R.string.app_name))
                 .add(Root.COLUMN_FLAGS, Root.FLAG_LOCAL_ONLY or Root.FLAG_SUPPORTS_SEARCH or Root.FLAG_SUPPORTS_RECENTS)
-                .add(Root.COLUMN_ICON, R.drawable.ic_folder)
+                .add(Root.COLUMN_ICON, R.drawable.ic_findany_mark)
                 .add(Root.COLUMN_MIME_TYPES, "*/*")
                 .add(Root.COLUMN_QUERY_ARGS, supportedSearchArgs.joinToString("\n"))
         }
@@ -166,6 +166,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
                 for (entry in repository.searchDocuments(query, extensions)) {
                     if (entry.sourceType == SHIZUKU_SOURCE) {
                         if (!container.shizuku.canAccess) continue
+                        if (query.isBlank() && entry.size <= 0L) continue
                         val id = ids.chatIdFor(Paths.get(entry.path)) ?: continue
                         cursor.addChatFile(id, entry)
                         if (++count == limit) break
@@ -175,6 +176,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
                     val id = ids.idFor(indexedFile) ?: continue
                     val file = ids.resolve(id, ignored)?.takeIf(File::isFile)
                     if (file != null) {
+                        if (query.isBlank() && file.length() <= 0L) continue
                         cursor.addFile(id, file)
                         if (++count == limit) break
                     } else if (Files.notExists(indexedFile.toPath(), NOFOLLOW_LINKS)) {
