@@ -39,17 +39,12 @@
         <item quantity="other">Confirm (%1$d selected)</item>
     </plurals>
     <string name="search_placeholder">Search by name, pinyin, or path</string>
-    <string name="widget_search_label">FindAny Search</string>
-    <string name="widget_search_description">Open FindAny and start searching local files from your home screen.</string>
-    <string name="widget_search_hint">Search local files, pinyin, or path</string>
     <string name="search_paste">Paste path</string>
     <string name="search_clear">Clear search</string>
     <string name="search_paste_invalid">Clipboard has no storage path.</string>
-    <string name="search_bookmarks">Bookmarks</string>
-    <string name="search_add_bookmark">Bookmark folder</string>
+    <string name="search_add_bookmark">Add bookmark</string>
     <string name="search_remove_bookmark">Remove bookmark</string>
     <string name="search_bookmark_failed">Unable to update the bookmark.</string>
-    <string name="bookmarks_empty">No bookmarked folders yet. Tap "Bookmark folder" above or star any folder while browsing.</string>
     <string name="directory_picker_empty">No subfolders in this directory</string>
     <string name="directory_picker_select_subfolder">Open a subfolder to ignore. Internal storage root cannot be ignored.</string>
     <string name="directory_picker_confirm">Select this folder</string>
@@ -87,6 +82,8 @@
     <string name="settings_last_scan">Last scan</string>
     <string name="settings_never_scanned">No completed scan</string>
     <string name="settings_rebuild">Rebuild index</string>
+    <string name="settings_bookmarks">Bookmarked folders</string>
+    <string name="settings_bookmarks_desc">Save frequently used folders and tap a bookmark to browse it.</string>
     <string name="settings_ignored">Ignored folders</string>
     <string name="settings_ignored_desc">Ignored folders and their subfolders are skipped during indexing and excluded from search results.</string>
     <string name="settings_add_ignored">Add ignored folder</string>

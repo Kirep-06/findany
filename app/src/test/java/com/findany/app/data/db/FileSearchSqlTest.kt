@@ -1,5 +1,6 @@
 package com.findany.app.data.db
 
+import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.PinyinConverter
 import com.findany.app.data.search.SearchSort
 import com.findany.app.data.search.SearchSource
@@ -101,6 +102,25 @@ class FileSearchSqlTest {
             search("简历", modifiedSince = 30L),
         )
         assertEquals(listOf("/Download/2026前端简历.PDF"), search("简历 pdf", category = 1, modifiedSince = 30L))
+    }
+
+    @Test
+    fun correctsLegacyTypeScriptCategoriesWithoutChangingOtherFiles() {
+        database.createStatement().use { statement ->
+            statement.executeUpdate(
+                """
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension, sourceType) VALUES
+                    ('/app.ts', 'app.ts', 20, 0, 3, 'ts', $LOCAL_SOURCE),
+                    ('/types.d.ts', 'types.d.ts', 10, 0, 3, 'ts', $SHIZUKU_SOURCE),
+                    ('/current.ts', 'current.ts', 5, 0, 0, 'ts', $LOCAL_SOURCE),
+                    ('/movie.mp4', 'movie.mp4', 30, 0, 3, 'mp4', $LOCAL_SOURCE)
+                """.trimIndent(),
+            )
+            assertEquals(2, statement.executeUpdate(CORRECT_TS_CATEGORIES))
+            assertEquals(0, statement.executeUpdate(CORRECT_TS_CATEGORIES))
+        }
+        assertEquals(listOf("/movie.mp4"), search("", FileCategory.VIDEO.code, includeShizuku = true))
+        assertEquals(listOf("/app.ts", "/types.d.ts", "/current.ts"), search("", FileCategory.OTHER.code, includeShizuku = true))
     }
 
     @Test

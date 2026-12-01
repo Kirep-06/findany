@@ -43,6 +43,7 @@ internal class IndexManager(
 ) {
     private val dao = database.fileDao()
     private val mutex = Mutex()
+    private val tsCategoryMutex = Mutex()
     private val shizukuIndexMutex = Mutex()
     private val shizukuSettingsMutex = Mutex()
     private var lastShizukuScan: Long? = null
@@ -61,6 +62,15 @@ internal class IndexManager(
 
     suspend fun refreshIncremental() = withContext(Dispatchers.IO) {
         mutex.withLock { syncIndex(rebuild = false) }
+    }
+
+    suspend fun correctTsCategories() {
+        if (preferences.hasCorrectedTsCategories) return
+        tsCategoryMutex.withLock {
+            if (preferences.hasCorrectedTsCategories) return
+            dao.correctTsCategories()
+            preferences.recordTsCategoryCorrection()
+        }
     }
 
     fun requestShizukuPermission() = shizuku.requestPermission()
@@ -182,6 +192,7 @@ internal class IndexManager(
     suspend fun refreshCommonDirectories() = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
+                correctTsCategories()
                 preparePinyinIndex()
                 val ignored = ignoredDirectories.value.mapTo(HashSet()) { Paths.get(it) }
                 for (relative in commonStorageDirectories) {
@@ -211,6 +222,7 @@ internal class IndexManager(
         val previousState = mutableState.value
         mutableState.value = IndexState.Preparing
         try {
+            correctTsCategories()
             val ignored = ignoredDirectories.value
             val paths = ignored.mapTo(HashSet()) { Paths.get(it) }
             val stamps = if (rebuild) emptyList() else dao.directoryStamps()

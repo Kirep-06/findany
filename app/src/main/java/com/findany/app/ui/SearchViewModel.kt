@@ -255,6 +255,7 @@ internal class SearchViewModel(
             sort = filters.sort,
         )
         val result = storageOperation {
+            indexManager.correctTsCategories()
             if (input.startsWith('/')) {
                 val path = repository.searchPath(input, options, mime?.let { filter -> { filter.matches(it) } })
                 if (path == null) SearchResults(input, filters, error = R.string.path_unavailable)

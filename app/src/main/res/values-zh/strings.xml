@@ -35,17 +35,12 @@
         <item quantity="other">确定（已选 %1$d 个）</item>
     </plurals>
     <string name="search_placeholder">搜索文件名、拼音或路径</string>
-    <string name="widget_search_label">FindAny 文件搜索</string>
-    <string name="widget_search_description">从桌面打开 FindAny，即可开始搜索本机文件。</string>
-    <string name="widget_search_hint">搜索本机文件、拼音或路径</string>
     <string name="search_paste">粘贴路径</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_paste_invalid">剪贴板中没有存储路径。</string>
-    <string name="search_bookmarks">收藏目录</string>
     <string name="search_add_bookmark">添加收藏</string>
     <string name="search_remove_bookmark">取消收藏</string>
     <string name="search_bookmark_failed">无法更新收藏目录。</string>
-    <string name="bookmarks_empty">暂无收藏目录。可点右上角「添加收藏」，或在浏览任意目录时点击星标收藏。</string>
     <string name="directory_picker_empty">此目录下没有子文件夹</string>
     <string name="directory_picker_select_subfolder">请进入要忽略的子文件夹，不能忽略整个内部存储。</string>
     <string name="directory_picker_confirm">选择此目录</string>
@@ -83,6 +78,8 @@
     <string name="settings_last_scan">上次扫描</string>
     <string name="settings_never_scanned">尚未完成扫描</string>
     <string name="settings_rebuild">全量重建索引</string>
+    <string name="settings_bookmarks">收藏目录</string>
+    <string name="settings_bookmarks_desc">收藏常用目录，点击即可在搜索页浏览。</string>
     <string name="settings_ignored">忽略目录</string>
     <string name="settings_ignored_desc">忽略的目录及其子目录不会进入索引，也不会出现在搜索结果中，可用于屏蔽缓存或杂乱文件夹。</string>
     <string name="settings_add_ignored">添加忽略目录</string>

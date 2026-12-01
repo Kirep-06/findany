@@ -64,6 +64,7 @@ import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.data.shizuku.ShizukuWhitelist
 import com.findany.app.ui.SearchViewModel
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -72,12 +73,15 @@ private const val SHIZUKU_MARKET_URI = "market://details?id=$SHIZUKU_PACKAGE"
 private const val SHIZUKU_DOWNLOAD_URL = "https://shizuku.rikka.app/download/"
 
 @Composable
-internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
+internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit, onOpenDirectory: (String) -> Unit) {
     val state by model.indexState.collectAsStateWithLifecycle()
     val count by model.fileCount.collectAsStateWithLifecycle()
     val lastScan by model.lastScanTime.collectAsStateWithLifecycle()
     val ignored by model.ignoredDirectories.collectAsStateWithLifecycle()
+    val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
     var pickingIgnored by rememberSaveable { mutableStateOf(false) }
+    var pickingBookmark by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val rootName = stringResource(R.string.search_storage_root)
     val formattedScan = remember(lastScan) {
@@ -133,6 +137,31 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
+                item {
+                    SettingsGroup(
+                        title = stringResource(R.string.settings_bookmarks),
+                        subtitle = stringResource(R.string.settings_bookmarks_desc),
+                    ) {
+                        SettingsRow(
+                            stringResource(R.string.search_add_bookmark), icon = Icons.Default.Add,
+                            onClick = { pickingBookmark = true },
+                        )
+                        for (bookmark in bookmarks) {
+                            SettingsDivider()
+                            SettingsRow(
+                                bookmark.name,
+                                detail = model.relativePath(bookmark.path),
+                                onClick = { onOpenDirectory(bookmark.path) },
+                            ) {
+                                SettingsRemoveButton(stringResource(R.string.settings_remove_bookmark, bookmark.name)) {
+                                    model.setBookmark(File(bookmark.path), saved = false, fallbackName = rootName) {
+                                        Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 item { ShizukuSettings(model) }
                 item {
                     SettingsGroup(
@@ -156,12 +185,22 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
             }
         }
     }
+    if (pickingBookmark) {
+        DirectoryPickerSheet(
+            title = stringResource(R.string.search_add_bookmark),
+            model = model,
+            allowRoot = true,
+            onDismiss = { pickingBookmark = false },
+            onConfirm = { dir ->
+                model.addDirectory(dir.path, bookmark = true, fallbackName = rootName)
+            },
+        )
+    }
     if (pickingIgnored) {
         DirectoryPickerSheet(
             title = stringResource(R.string.settings_add_ignored),
             model = model,
             allowRoot = false,
-            confirmLabel = stringResource(R.string.directory_picker_confirm),
             onDismiss = { pickingIgnored = false },
             onConfirm = { dir ->
                 model.addDirectory(dir.path, bookmark = false, fallbackName = rootName)
@@ -407,7 +446,7 @@ private fun SettingsRow(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
-    trailing: @Composable () -> Unit = {},
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val modifier = if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier
     val colors = MaterialTheme.colorScheme
@@ -427,8 +466,9 @@ private fun SettingsRow(
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-        trailing()
-        if (onClick != null) {
+        if (trailing != null) {
+            trailing()
+        } else if (onClick != null) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant.copy(alpha = 0.55f))
         }
     }

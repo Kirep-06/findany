@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -80,7 +79,6 @@ import com.findany.app.ui.SearchFilters
 import com.findany.app.ui.SearchTime
 import com.findany.app.ui.SearchViewModel
 import com.findany.app.ui.theme.LocalIndexReadyColors
-import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -97,7 +95,6 @@ internal fun SearchScreen(
     model: SearchViewModel,
     picker: PickerSelection? = null,
     onSettings: (() -> Unit)? = null,
-    focusSearchRequest: Int = 0,
 ) {
     val query by model.query.collectAsStateWithLifecycle()
     val filter by model.filter.collectAsStateWithLifecycle()
@@ -114,8 +111,6 @@ internal fun SearchScreen(
     val selection by model.selection.collectAsStateWithLifecycle()
     val selectedPaths = remember(selection) { selection.mapTo(HashSet()) { it.path } }
     var actionsEntry by remember { mutableStateOf<FileEntryEntity?>(null) }
-    var bookmarksOpen by remember { mutableStateOf(false) }
-    var pickingBookmark by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -133,13 +128,6 @@ internal fun SearchScreen(
 
     BackHandler(enabled = query.startsWith('/')) { navigate(parent?.path.orEmpty()) }
     LaunchedEffect(query, filters) { list.scrollToItem(0) }
-    LaunchedEffect(focusSearchRequest) {
-        if (focusSearchRequest != 0) {
-            actionsEntry = null
-            bookmarksOpen = false
-            pickingBookmark = false
-        }
-    }
 
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
@@ -151,14 +139,10 @@ internal fun SearchScreen(
                     keyboard?.hide()
                     open()
                 }
-            }) {
-                keyboard?.hide()
-                bookmarksOpen = true
-            }
+            })
             SearchField(
                 value = query,
                 onValueChange = model::setQuery,
-                focusSearchRequest = focusSearchRequest,
                 onPaste = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     val path = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
@@ -274,37 +258,6 @@ internal fun SearchScreen(
             onShowFolder = { navigate(entry.parentPath) },
         )
     }
-
-    if (bookmarksOpen) {
-        BookmarksSheet(
-            bookmarks = bookmarks,
-            relativePath = model::relativePath,
-            onDismiss = { bookmarksOpen = false },
-            onSelect = navigate,
-            onRemove = { path ->
-                model.setBookmark(File(path), saved = false, fallbackName = rootName) {
-                    Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
-                }
-            },
-            onAddClick = {
-                bookmarksOpen = false
-                pickingBookmark = true
-            },
-        )
-    }
-
-    if (pickingBookmark) {
-        DirectoryPickerSheet(
-            title = stringResource(R.string.search_add_bookmark),
-            model = model,
-            allowRoot = true,
-            confirmLabel = stringResource(R.string.directory_picker_confirm),
-            onDismiss = { pickingBookmark = false },
-            onConfirm = { dir ->
-                model.addDirectory(dir.path, bookmark = true, fallbackName = rootName)
-            },
-        )
-    }
 }
 
 @Composable
@@ -312,7 +265,6 @@ private fun SearchTopBar(
     state: IndexState,
     picker: PickerSelection?,
     onSettings: (() -> Unit)?,
-    onOpenBookmarks: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -342,12 +294,8 @@ private fun SearchTopBar(
                 )
             }
         }
-        Surface(shape = CircleShape, shadowElevation = 1.dp) {
-            if (picker == null) {
-                IconButton(onClick = onOpenBookmarks) {
-                    Icon(Icons.Default.Star, stringResource(R.string.search_bookmarks))
-                }
-            } else {
+        if (picker != null) {
+            Surface(shape = CircleShape, shadowElevation = 1.dp) {
                 IconButton(onClick = picker.onCancel) {
                     Icon(Icons.Default.Clear, stringResource(R.string.picker_cancel))
                 }
@@ -400,7 +348,6 @@ private fun indexStateLabel(state: IndexState): Int = when (state) {
 private fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
-    focusSearchRequest: Int,
     onPaste: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
@@ -408,7 +355,8 @@ private fun SearchField(
     val keyboard = LocalSoftwareKeyboardController.current
     val colors = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge
-    LaunchedEffect(focusSearchRequest) {
+    LaunchedEffect(Unit) {
+        if (value.startsWith('/')) return@LaunchedEffect
         snapshotFlow { window.isWindowFocused }.first { it }
         focus.requestFocus()
         withFrameNanos { }

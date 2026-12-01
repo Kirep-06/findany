@@ -49,11 +49,15 @@ internal const val REMOVE_DIRECTORY_ENTRIES =
 
 internal const val REMOVE_SOURCE_ENTRIES = "DELETE FROM file_entries WHERE sourceType = :source"
 internal const val REMOVE_SOURCE_PATHS = "DELETE FROM file_entries WHERE sourceType = :source AND path IN (:paths)"
+internal const val CORRECT_TS_CATEGORIES = "UPDATE file_entries SET category = 0 WHERE extension = 'ts' AND category = 3"
 
 @Dao
 abstract class FileDao {
     @Upsert
     abstract suspend fun upsertEntries(entries: List<FileEntryEntity>)
+
+    @Query(CORRECT_TS_CATEGORIES)
+    abstract suspend fun correctTsCategories()
 
     @Upsert
     abstract suspend fun upsertDirectoryStamps(stamps: List<DirectoryStampEntity>)

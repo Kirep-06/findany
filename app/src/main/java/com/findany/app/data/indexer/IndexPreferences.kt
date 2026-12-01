@@ -6,6 +6,8 @@ import com.findany.app.data.shizuku.ShizukuWhitelist
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+private const val TS_CATEGORIES_CORRECTED = "ts_categories_corrected"
+
 internal data class ShizukuDirectories(
     val scanAll: Boolean,
     val enabledPresets: Set<String>,
@@ -35,6 +37,7 @@ internal class IndexPreferences(context: Context) {
 
     val appliedIgnoredDirectories get() = readPaths("applied_ignored_directories")
     val hasPinyinIndex get() = prefs.getBoolean("pinyin_index_v1", false)
+    val hasCorrectedTsCategories get() = prefs.getBoolean(TS_CATEGORIES_CORRECTED, false)
 
     fun setShizukuEnabled(enabled: Boolean) {
         prefs.edit { putBoolean("shizuku_enabled", enabled) }
@@ -57,6 +60,10 @@ internal class IndexPreferences(context: Context) {
 
     fun recordPinyinIndex() {
         prefs.edit { putBoolean("pinyin_index_v1", true) }
+    }
+
+    fun recordTsCategoryCorrection() {
+        prefs.edit { putBoolean(TS_CATEGORIES_CORRECTED, true) }
     }
 
     fun recordScan(paths: Set<String>) {

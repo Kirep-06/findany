@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,119 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.findany.app.R
-import com.findany.app.data.db.BookmarkEntity
 import com.findany.app.ui.SearchViewModel
 import java.io.File
 import kotlinx.coroutines.launch
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun BookmarksSheet(
-    bookmarks: List<BookmarkEntity>,
-    relativePath: (String) -> String,
-    onDismiss: () -> Unit,
-    onSelect: (String) -> Unit,
-    onRemove: (String) -> Unit,
-    onAddClick: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.search_bookmarks),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                TextButton(onClick = onAddClick) {
-                    Icon(Icons.Default.Add, null)
-                    Text(stringResource(R.string.search_add_bookmark), Modifier.padding(start = 4.dp))
-                }
-            }
-            if (bookmarks.isEmpty()) {
-                Surface(
-                    Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    Text(
-                        stringResource(R.string.bookmarks_empty),
-                        Modifier.padding(18.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                Surface(
-                    Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        itemsIndexed(bookmarks, key = { _, b -> b.path }) { index, bookmark ->
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable {
-                                        onDismiss()
-                                        onSelect(bookmark.path)
-                                    }
-                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_folder),
-                                    null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                                    Text(
-                                        bookmark.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        relativePath(bookmark.path),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                IconButton(onClick = { onRemove(bookmark.path) }) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        stringResource(R.string.settings_remove_bookmark, bookmark.name),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            if (index < bookmarks.lastIndex) {
-                                HorizontalDivider(
-                                    Modifier.padding(horizontal = 14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,7 +50,6 @@ internal fun DirectoryPickerSheet(
     title: String,
     model: SearchViewModel,
     allowRoot: Boolean,
-    confirmLabel: String,
     onDismiss: () -> Unit,
     onConfirm: suspend (File) -> Boolean,
 ) {
@@ -320,7 +207,7 @@ internal fun DirectoryPickerSheet(
                         }
                     },
                 ) {
-                    Text(confirmLabel)
+                    Text(stringResource(R.string.directory_picker_confirm))
                 }
             }
         }
