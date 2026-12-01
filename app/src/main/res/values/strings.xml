@@ -15,7 +15,15 @@
         <item quantity="other">%1$,d inaccessible items skipped</item>
     </plurals>
     <string name="filter_all">All</string>
+    <string name="filter_any_time">Any time</string>
     <string name="filter_recent">Last 24h</string>
+    <string name="filter_last_week">Last 7 days</string>
+    <string name="filter_all_sources">All sources</string>
+    <string name="filter_public_storage">Public storage</string>
+    <string name="filter_app_directories">App directories</string>
+    <string name="sort_modified">Last modified</string>
+    <string name="sort_size">Largest files</string>
+    <string name="sort_name">Name A–Z</string>
     <string name="filter_documents">Documents</string>
     <string name="filter_images">Images</string>
     <string name="filter_videos">Videos</string>

@@ -28,12 +28,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +73,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.indexer.IndexState
+import com.findany.app.data.search.SearchSort
+import com.findany.app.data.search.SearchSource
 import com.findany.app.ui.SearchFilter
+import com.findany.app.ui.SearchFilters
+import com.findany.app.ui.SearchTime
 import com.findany.app.ui.SearchViewModel
 import com.findany.app.ui.theme.LocalIndexReadyColors
 import java.io.File
@@ -92,8 +100,13 @@ internal fun SearchScreen(
 ) {
     val query by model.query.collectAsStateWithLifecycle()
     val filter by model.filter.collectAsStateWithLifecycle()
+    val time by model.timeFilter.collectAsStateWithLifecycle()
+    val source by model.sourceFilter.collectAsStateWithLifecycle()
+    val sort by model.sortOrder.collectAsStateWithLifecycle()
+    val showSource by model.sourceFilterAvailable.collectAsStateWithLifecycle()
+    val filters = SearchFilters(filter, time, source, sort)
     val latest by model.results.collectAsStateWithLifecycle()
-    val result = latest?.takeIf { it.query == query && it.filter == filter }
+    val result = latest?.takeIf { it.query == query && it.filters == filters }
     val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
     val indexState by model.indexState.collectAsStateWithLifecycle()
     val indexedCount by model.fileCount.collectAsStateWithLifecycle()
@@ -118,7 +131,7 @@ internal fun SearchScreen(
     }
 
     BackHandler(enabled = query.startsWith('/')) { navigate(parent?.path.orEmpty()) }
-    LaunchedEffect(query, filter) { list.scrollToItem(0) }
+    LaunchedEffect(query, filters) { list.scrollToItem(0) }
 
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
@@ -145,7 +158,25 @@ internal fun SearchScreen(
                     else Toast.makeText(context, R.string.search_paste_invalid, Toast.LENGTH_SHORT).show()
                 },
             )
-            FilterBar(filter, model.pickerCategory, model.pickerMime?.label, model.pickerMime != null, model::setFilter)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterBar(filter, model.pickerCategory, model.pickerMime?.label, model.pickerMime != null, model::setFilter)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchOptionMenu(
+                        time, SearchTime.entries, SearchTime::label, time != SearchTime.AnyTime, model::setTimeFilter,
+                    )
+                    SearchOptionMenu(
+                        sort, SearchSort.entries, ::sortLabel, sort != SearchSort.Modified, model::setSortOrder,
+                    )
+                    if (showSource) {
+                        SearchOptionMenu(
+                            source, SearchSource.entries, ::sourceLabel, source != SearchSource.All, model::setSourceFilter,
+                        )
+                    }
+                }
+            }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = list,
@@ -193,7 +224,7 @@ internal fun SearchScreen(
                         SearchResultRow(
                             entry = entry,
                             parentPath = model.relativePath(entry.parentPath),
-                            tokens = result.tokens,
+                            includeTokens = result.includeTokens,
                             first = index == 0,
                             last = index == result.entries.lastIndex,
                             focused = entry.path == result.focusedPath,
@@ -426,7 +457,9 @@ private fun FilterBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val colors = MaterialTheme.colorScheme
-        val filters = SearchFilter.entries.filter { it != SearchFilter.RequestedType && it != requestedCategory }
+        val filters = SearchFilter.entries.filter {
+            it != SearchFilter.RequestedType && it != SearchFilter.Recent && it != requestedCategory
+        }
         val visibleFilters = if (hasRequestedMime) {
             listOf(SearchFilter.All, SearchFilter.RequestedType) + filters.drop(1)
         } else filters
@@ -454,6 +487,61 @@ private fun FilterBar(
             }
         }
     }
+}
+
+@Composable
+private fun <T> SearchOptionMenu(
+    selected: T,
+    options: List<T>,
+    label: (T) -> Int,
+    active: Boolean,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Surface(
+            onClick = { expanded = true },
+            shape = CircleShape,
+            color = if (active) colors.primaryContainer else colors.surfaceVariant,
+            contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        ) {
+            Row(
+                Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(label(selected)), style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp))
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (option in options) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(label(option))) },
+                    modifier = Modifier.semantics { this.selected = option == selected },
+                    trailingIcon = { if (option == selected) Icon(Icons.Default.Check, null) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@StringRes
+private fun sortLabel(sort: SearchSort): Int = when (sort) {
+    SearchSort.Modified -> R.string.sort_modified
+    SearchSort.Size -> R.string.sort_size
+    SearchSort.Name -> R.string.sort_name
+}
+
+@StringRes
+private fun sourceLabel(source: SearchSource): Int = when (source) {
+    SearchSource.All -> R.string.filter_all_sources
+    SearchSource.PublicStorage -> R.string.filter_public_storage
+    SearchSource.AppDirectories -> R.string.filter_app_directories
 }
 
 @Composable

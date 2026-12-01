@@ -83,7 +83,7 @@ internal fun DirectoryHeader(path: String, saved: Boolean, onParent: (() -> Unit
 internal fun SearchResultRow(
     entry: FileEntryEntity,
     parentPath: String,
-    tokens: List<String>,
+    includeTokens: List<String>,
     first: Boolean,
     last: Boolean,
     focused: Boolean,
@@ -101,7 +101,7 @@ internal fun SearchResultRow(
         background = colors.primaryContainer,
         fontWeight = FontWeight.Bold,
     )
-    val name = remember(entry.name, tokens, highlightStyle) { highlightName(entry.name, tokens, highlightStyle) }
+    val name = remember(entry.name, includeTokens, highlightStyle) { highlightName(entry.name, includeTokens, highlightStyle) }
     val context = LocalContext.current
     val metadata = if (entry.isDir) parentPath else {
         val size = remember(context, entry.size) { Formatter.formatShortFileSize(context, entry.size) }

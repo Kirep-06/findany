@@ -5,12 +5,16 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import com.findany.app.data.search.ParsedSearchQuery
+import com.findany.app.data.search.SearchOptions
+import com.findany.app.data.search.SearchSort
 import kotlinx.coroutines.flow.Flow
 
-internal const val FILE_NAME_SEARCH = """
+private const val FILE_NAME_SEARCH_CONDITIONS = """
     SELECT * FROM file_entries
     WHERE isDir = 0
       AND (sourceType = $LOCAL_SOURCE OR (:includeShizuku AND sourceType = $SHIZUKU_SOURCE))
+      AND (:sourceFilter IS NULL OR sourceType = :sourceFilter)
       AND (:first IS NULL OR instr(nameLower, :first) > 0
           OR instr(pinyinFull, :first) > 0 OR instr(pinyinInitials, :first) > 0)
       AND (:second IS NULL OR instr(nameLower, :second) > 0
@@ -21,21 +25,23 @@ internal const val FILE_NAME_SEARCH = """
           OR instr(pinyinFull, :fourth) > 0 OR instr(pinyinInitials, :fourth) > 0)
       AND (:fifth IS NULL OR instr(nameLower, :fifth) > 0
           OR instr(pinyinFull, :fifth) > 0 OR instr(pinyinInitials, :fifth) > 0)
+      AND (:excludeFirst IS NULL OR NOT (instr(nameLower, :excludeFirst) > 0
+          OR instr(pinyinFull, :excludeFirst) > 0 OR instr(pinyinInitials, :excludeFirst) > 0))
+      AND (:excludeSecond IS NULL OR NOT (instr(nameLower, :excludeSecond) > 0
+          OR instr(pinyinFull, :excludeSecond) > 0 OR instr(pinyinInitials, :excludeSecond) > 0))
+      AND (:excludeThird IS NULL OR NOT (instr(nameLower, :excludeThird) > 0
+          OR instr(pinyinFull, :excludeThird) > 0 OR instr(pinyinInitials, :excludeThird) > 0))
       AND (:category IS NULL OR category = :category)
       AND (:modifiedSince IS NULL OR lastModified >= :modifiedSince)
       AND (:extensions IS NULL OR instr(:extensions, '/' || extension || '/') > 0)
-    ORDER BY lastModified DESC, path ASC
-    LIMIT 200
+      AND (:queryExtensions IS NULL OR instr(:queryExtensions, '/' || extension || '/') > 0)
+      AND (:minSize IS NULL OR size >= :minSize)
+      AND (:maxSize IS NULL OR size <= :maxSize)
 """
 
-internal fun searchTokens(input: String): List<String> {
-    return input.lowercase().splitToSequence(searchWhitespace)
-        .filter(String::isNotEmpty)
-        .take(5)
-        .toList()
-}
-
-private val searchWhitespace = Regex("[\\s\\p{Z}]+")
+internal const val FILE_NAME_SEARCH = FILE_NAME_SEARCH_CONDITIONS + " ORDER BY lastModified DESC, path ASC LIMIT 200"
+internal const val FILE_SIZE_SEARCH = FILE_NAME_SEARCH_CONDITIONS + " ORDER BY size DESC, path ASC LIMIT 200"
+internal const val FILE_AZ_SEARCH = FILE_NAME_SEARCH_CONDITIONS + " ORDER BY nameLower ASC, path ASC LIMIT 200"
 
 internal const val REMOVE_DIRECTORY_ENTRIES =
     "DELETE FROM file_entries WHERE sourceType = $LOCAL_SOURCE AND " +
@@ -92,6 +98,9 @@ abstract class FileDao {
     @Query("SELECT COUNT(*) FROM file_entries WHERE isDir = 0")
     abstract fun observeFileCount(): Flow<Long>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM file_entries WHERE sourceType = $SHIZUKU_SOURCE)")
+    abstract fun observeAppDirectoryIndex(): Flow<Boolean>
+
     @Query("""
         SELECT DISTINCT extension FROM file_entries WHERE isDir = 0
           AND (sourceType = $LOCAL_SOURCE OR (:includeShizuku AND sourceType = $SHIZUKU_SOURCE))
@@ -120,35 +129,59 @@ abstract class FileDao {
     abstract suspend fun removeBookmark(path: String)
 
     internal suspend fun searchFileNames(
-        tokens: List<String>,
-        category: Int?,
-        modifiedSince: Long?,
+        parsed: ParsedSearchQuery,
+        options: SearchOptions,
         extensions: String?,
         includeShizuku: Boolean,
     ): List<FileEntryEntity> {
-        return searchByTokens(
+        val search = when (options.sort) {
+            SearchSort.Modified -> ::searchByModified
+            SearchSort.Size -> ::searchBySize
+            SearchSort.Name -> ::searchByName
+        }
+        val tokens = parsed.includeTokens
+        val excluded = parsed.excludeTokens
+        return search(
             tokens.getOrNull(0),
             tokens.getOrNull(1),
             tokens.getOrNull(2),
             tokens.getOrNull(3),
             tokens.getOrNull(4),
-            category,
-            modifiedSince,
+            excluded.getOrNull(0),
+            excluded.getOrNull(1),
+            excluded.getOrNull(2),
+            options.category,
+            options.modifiedSince,
             extensions,
+            parsed.encodedExtensions,
+            parsed.minSizeBytes,
+            parsed.maxSizeBytes,
             includeShizuku,
+            options.source.sourceType,
         )
     }
 
     @Query(FILE_NAME_SEARCH)
-    protected abstract suspend fun searchByTokens(
-        first: String?,
-        second: String?,
-        third: String?,
-        fourth: String?,
-        fifth: String?,
-        category: Int?,
-        modifiedSince: Long?,
-        extensions: String?,
-        includeShizuku: Boolean,
+    protected abstract suspend fun searchByModified(
+        first: String?, second: String?, third: String?, fourth: String?, fifth: String?,
+        excludeFirst: String?, excludeSecond: String?, excludeThird: String?,
+        category: Int?, modifiedSince: Long?, extensions: String?, queryExtensions: String?,
+        minSize: Long?, maxSize: Long?, includeShizuku: Boolean, sourceFilter: Int?,
+    ): List<FileEntryEntity>
+
+    @Query(FILE_SIZE_SEARCH)
+    protected abstract suspend fun searchBySize(
+        first: String?, second: String?, third: String?, fourth: String?, fifth: String?,
+        excludeFirst: String?, excludeSecond: String?, excludeThird: String?,
+        category: Int?, modifiedSince: Long?, extensions: String?, queryExtensions: String?,
+        minSize: Long?, maxSize: Long?, includeShizuku: Boolean, sourceFilter: Int?,
+    ): List<FileEntryEntity>
+
+    @Query(FILE_AZ_SEARCH)
+    protected abstract suspend fun searchByName(
+        first: String?, second: String?, third: String?, fourth: String?, fifth: String?,
+        excludeFirst: String?, excludeSecond: String?, excludeThird: String?,
+        category: Int?, modifiedSince: Long?, extensions: String?, queryExtensions: String?,
+        minSize: Long?, maxSize: Long?, includeShizuku: Boolean, sourceFilter: Int?,
     ): List<FileEntryEntity>
 }

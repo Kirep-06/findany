@@ -12,7 +12,15 @@
         <item quantity="other">已跳过 %1$,d 个无法访问的项目</item>
     </plurals>
     <string name="filter_all">全部</string>
-    <string name="filter_recent">最近24h</string>
+    <string name="filter_any_time">不限</string>
+    <string name="filter_recent">最近 24h</string>
+    <string name="filter_last_week">最近 7 天</string>
+    <string name="filter_all_sources">全部来源</string>
+    <string name="filter_public_storage">公共存储</string>
+    <string name="filter_app_directories">应用目录</string>
+    <string name="sort_modified">最新修改</string>
+    <string name="sort_size">文件最大</string>
+    <string name="sort_name">名称 A–Z</string>
     <string name="filter_documents">文档</string>
     <string name="filter_images">图片</string>
     <string name="filter_videos">视频</string>

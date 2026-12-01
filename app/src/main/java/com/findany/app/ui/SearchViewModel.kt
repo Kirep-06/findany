@@ -9,11 +9,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
-import com.findany.app.data.db.searchTokens
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.IndexManager
 import com.findany.app.data.indexer.isIgnoredDirectory
 import com.findany.app.data.repository.FileSearchRepository
+import com.findany.app.data.search.SearchOptions
+import com.findany.app.data.search.SearchQueryParser
+import com.findany.app.data.search.SearchSort
+import com.findany.app.data.search.SearchSource
+import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.provider.PickerMimeFilter
 import java.io.File
 import java.io.IOException
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,20 +43,33 @@ import kotlinx.coroutines.withContext
 
 internal enum class SearchFilter(@StringRes val label: Int, val category: FileCategory? = null) {
     All(R.string.filter_all),
-    Recent(R.string.filter_recent),
     Documents(R.string.filter_documents, FileCategory.DOCUMENT),
     Images(R.string.filter_images, FileCategory.IMAGE),
     Videos(R.string.filter_videos, FileCategory.VIDEO),
     Apk(R.string.filter_apk, FileCategory.APK),
     Archives(R.string.filter_archives, FileCategory.ARCHIVE),
     RequestedType(R.string.filter_requested_type),
+    Recent(R.string.filter_recent), // Retained for saved state from before time had its own filter.
 }
+
+internal enum class SearchTime(@StringRes val label: Int, val hours: Int? = null) {
+    AnyTime(R.string.filter_any_time),
+    LastDay(R.string.filter_recent, 24),
+    LastWeek(R.string.filter_last_week, 7 * 24),
+}
+
+internal data class SearchFilters(
+    val type: SearchFilter,
+    val time: SearchTime,
+    val source: SearchSource,
+    val sort: SearchSort,
+)
 
 internal data class SearchResults(
     val query: String,
-    val filter: SearchFilter,
+    val filters: SearchFilters,
     val entries: List<FileEntryEntity> = emptyList(),
-    val tokens: List<String> = emptyList(),
+    val includeTokens: List<String> = emptyList(),
     val directory: File? = null,
     val focusedPath: String? = null,
     val elapsedMs: Long? = null,
@@ -65,11 +83,20 @@ internal class SearchViewModel(
     private val savedState: SavedStateHandle,
     val pickerMime: PickerMimeFilter? = null,
 ) : ViewModel() {
+    init {
+        if (savedState.get<SearchFilter>("filter") == SearchFilter.Recent) {
+            savedState["filter"] = SearchFilter.All
+            savedState["timeFilter"] = SearchTime.LastDay
+        }
+    }
+
     val query = savedState.getStateFlow("query", "")
     val filter = savedState.getStateFlow(
         "filter",
         if (pickerMime == null) SearchFilter.All else SearchFilter.RequestedType,
     )
+    val timeFilter = savedState.getStateFlow("timeFilter", SearchTime.AnyTime)
+    val sortOrder = savedState.getStateFlow("sortOrder", SearchSort.Modified)
     val pickerCategory = pickerMime?.category()?.let { category ->
         SearchFilter.entries.firstOrNull { it.category == category }
     }
@@ -79,6 +106,15 @@ internal class SearchViewModel(
     val shizukuEnabled = indexManager.shizukuEnabled
     val shizukuDirectories = indexManager.shizukuDirectories
     val shizukuStatus = indexManager.shizukuStatus
+    val sourceFilterAvailable = combine(shizukuEnabled, shizukuStatus) { enabled, status ->
+        enabled && status == ShizukuStatus.Ready
+    }.flatMapLatest { ready ->
+        if (ready) flowOf(true) else repository.appDirectoryIndexed
+    }.stateIn(viewModelScope, Sharing, false)
+    private val selectedSource = savedState.getStateFlow("sourceFilter", SearchSource.All)
+    val sourceFilter = combine(selectedSource, sourceFilterAvailable) { source, available ->
+        if (available) source else SearchSource.All
+    }.stateIn(viewModelScope, Sharing, SearchSource.All)
     val fileCount = repository.fileCount.stateIn(viewModelScope, Sharing, 0L)
     val bookmarks = repository.bookmarks.stateIn(viewModelScope, Sharing, emptyList())
 
@@ -96,13 +132,14 @@ internal class SearchViewModel(
                 }
             }
         }
-        combine(query, extensions) { input, allowed -> input to allowed }
-            .flatMapLatest { (input, allowed) ->
-                flow {
-                    if (input.isNotBlank()) delay(60)
-                    emit(search(input, selected, mime, allowed))
-                }
+        combine(query, timeFilter, sourceFilter, sortOrder, extensions) { input, time, source, sort, allowed ->
+            Triple(input, SearchFilters(selected, time, source, sort), allowed)
+        }.flatMapLatest { (input, filters, allowed) ->
+            flow {
+                if (input.isNotBlank()) delay(60)
+                emit(search(input, filters, mime, allowed))
             }
+        }
     }.stateIn(viewModelScope, Sharing, null)
 
     private val selectedFiles = MutableStateFlow<List<FileEntryEntity>>(emptyList())
@@ -115,6 +152,18 @@ internal class SearchViewModel(
 
     fun setFilter(selected: SearchFilter) {
         savedState["filter"] = selected
+    }
+
+    fun setTimeFilter(selected: SearchTime) {
+        savedState["timeFilter"] = selected
+    }
+
+    fun setSourceFilter(selected: SearchSource) {
+        savedState["sourceFilter"] = selected
+    }
+
+    fun setSortOrder(selected: SearchSort) {
+        savedState["sortOrder"] = selected
     }
 
     fun relativePath(path: String): String = repository.relativePath(path)
@@ -194,29 +243,30 @@ internal class SearchViewModel(
 
     private suspend fun search(
         input: String,
-        selected: SearchFilter,
+        filters: SearchFilters,
         mime: PickerMimeFilter?,
         allowed: String?,
     ): SearchResults {
         val started = TimeSource.Monotonic.markNow()
-        val category = selected.category?.code
-        val since = if (selected == SearchFilter.Recent) {
-            System.currentTimeMillis() - 24.hours.inWholeMilliseconds
-        } else null
-        val isPath = input.startsWith('/')
+        val options = SearchOptions(
+            category = filters.type.category?.code,
+            modifiedSince = filters.time.hours?.let { System.currentTimeMillis() - it.hours.inWholeMilliseconds },
+            source = filters.source,
+            sort = filters.sort,
+        )
         val result = storageOperation {
-            if (isPath) {
-                val path = repository.searchPath(input, category, since, mime?.let { filter -> { filter.matches(it) } })
-                if (path == null) SearchResults(input, selected, error = R.string.path_unavailable)
+            if (input.startsWith('/')) {
+                val path = repository.searchPath(input, options, mime?.let { filter -> { filter.matches(it) } })
+                if (path == null) SearchResults(input, filters, error = R.string.path_unavailable)
                 else SearchResults(
-                    input, selected, path.entries, directory = path.directory,
+                    input, filters, path.entries, directory = path.directory,
                     focusedPath = path.entries.singleOrNull()?.path.takeIf { path.directory == null },
                 )
             } else if (mime == null || allowed != null) {
-                val tokens = searchTokens(input)
-                SearchResults(input, selected, repository.searchNames(tokens, category, since, allowed), tokens)
+                val parsed = withContext(Dispatchers.Default) { SearchQueryParser.parse(input) }
+                SearchResults(input, filters, repository.searchNames(parsed, options, allowed), parsed.includeTokens)
             } else null
-        } ?: SearchResults(input, selected, error = R.string.search_unavailable)
+        } ?: SearchResults(input, filters, error = R.string.search_unavailable)
         return result.copy(elapsedMs = started.elapsedNow().inWholeMilliseconds)
     }
 

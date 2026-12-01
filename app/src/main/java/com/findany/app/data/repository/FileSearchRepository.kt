@@ -7,9 +7,11 @@ import com.findany.app.data.db.BookmarkEntity
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
-import com.findany.app.data.db.searchTokens
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.fileExtension
+import com.findany.app.data.search.ParsedSearchQuery
+import com.findany.app.data.search.SearchOptions
+import com.findany.app.data.search.searchWords
 import com.findany.app.data.shizuku.ShizukuClient
 import com.findany.app.data.shizuku.ShizukuFileRelay
 import com.findany.app.data.shizuku.ShizukuWhitelist
@@ -45,18 +47,19 @@ internal class FileSearchRepository(
 
     val indexChanges = database.invalidationTracker.createFlow("file_entries").combine(chat.searchScopeChanges) { _, _ -> Unit }
     val fileCount = dao.observeFileCount()
+    val appDirectoryIndexed = dao.observeAppDirectoryIndex()
     val bookmarks = dao.observeBookmarks()
 
-    suspend fun searchNames(tokens: List<String>, category: Int?, modifiedSince: Long?, extensions: String?): List<FileEntryEntity> {
+    suspend fun searchNames(parsed: ParsedSearchQuery, options: SearchOptions, extensions: String?): List<FileEntryEntity> {
         val scope = chat.searchScope
-        val entries = dao.searchFileNames(tokens, category, modifiedSince, extensions, scope != null)
+        val entries = dao.searchFileNames(parsed, options, extensions, scope != null)
         return if (scope != null && scope != chat.searchScope) {
-            dao.searchFileNames(tokens, category, modifiedSince, extensions, includeShizuku = false)
+            dao.searchFileNames(parsed, options, extensions, includeShizuku = false)
         } else entries
     }
 
     suspend fun searchDocuments(query: String, extensions: String? = null) =
-        searchNames(searchTokens(query), category = null, modifiedSince = null, extensions = extensions)
+        searchNames(ParsedSearchQuery(includeTokens = searchWords(query).take(5).toList()), SearchOptions(), extensions)
 
     suspend fun indexedExtensions(): List<String> {
         val scope = chat.searchScope
@@ -87,33 +90,31 @@ internal class FileSearchRepository(
 
     suspend fun searchPath(
         input: String,
-        category: Int?,
-        modifiedSince: Long?,
+        options: SearchOptions,
         matchesExtension: ((String) -> Boolean)?,
     ): PathResult? =
         withContext(Dispatchers.IO) {
-            fun matches(entry: FileEntryEntity): Boolean =
-                entry.isDir || ((category == null || entry.category == category) &&
-                    (modifiedSince == null || entry.lastModified >= modifiedSince) &&
-                    matchesExtension?.invoke(entry.extension) != false)
+            fun matches(entry: FileEntryEntity) = options.matchesPathEntry(entry, matchesExtension)
+            val order = options.pathOrder()
 
             val chatPath = whitelist.pathForInput(input)
             if (chatPath != null) {
                 val scope = chat.searchScope ?: return@withContext null
                 val entry = dao.entryByPath(chatPath.toString(), SHIZUKU_SOURCE) ?: return@withContext null
                 if (scope.rootFor(chatPath, entry.isDir) == null || scope != chat.searchScope) return@withContext null
-                if (!entry.isDir) return@withContext PathResult(listOf(entry).filter {
-                    matchesExtension?.invoke(it.extension) != false
-                })
-                val entries = dao.indexedChildren(entry.path, SHIZUKU_SOURCE).filter(::matches)
+                if (!entry.isDir) return@withContext PathResult(listOf(entry).filter(::matches))
+                val entries = if (matches(entry)) {
+                    dao.indexedChildren(entry.path, SHIZUKU_SOURCE).filter(::matches).sortedWith(order)
+                } else emptyList()
                 if (scope != chat.searchScope) return@withContext null
-                return@withContext PathResult(entries.sortedWith(directoryOrder), directory = chatPath.toFile())
+                return@withContext PathResult(entries, directory = chatPath.toFile())
             }
             val file = paths.resolveInput(input) ?: return@withContext null
             val entry = readEntry(file.toPath()) ?: return@withContext null
             if (!entry.isDir) {
-                return@withContext PathResult(listOf(entry).filter { matchesExtension?.invoke(it.extension) != false })
+                return@withContext PathResult(listOf(entry).filter(::matches))
             }
+            if (!matches(entry)) return@withContext PathResult(emptyList(), directory = file)
 
             val context = coroutineContext
             val entries = buildList {
@@ -125,7 +126,7 @@ internal class FileSearchRepository(
                     }
                 }
             }
-            PathResult(entries.sortedWith(directoryOrder), directory = file)
+            PathResult(entries.sortedWith(order), directory = file)
         }
 
     suspend fun listSubdirectories(input: String): Pair<File, List<File>>? = withContext(Dispatchers.IO) {
@@ -185,10 +186,5 @@ internal class FileSearchRepository(
             FileCategory.fromExtension(extension).code, attributes.size(),
             attributes.lastModifiedTime().toMillis(), attributes.isDirectory,
         )
-    }
-
-    private companion object {
-        val directoryOrder = compareByDescending<FileEntryEntity> { it.isDir }
-            .thenByDescending { it.lastModified }.thenBy { it.path }
     }
 }

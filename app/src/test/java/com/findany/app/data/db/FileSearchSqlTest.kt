@@ -1,6 +1,9 @@
 package com.findany.app.data.db
 
 import com.findany.app.data.indexer.PinyinConverter
+import com.findany.app.data.search.SearchQueryParser
+import com.findany.app.data.search.SearchSort
+import com.findany.app.data.search.SearchSource
 import java.sql.Connection
 import java.sql.DriverManager
 import org.junit.After
@@ -20,20 +23,20 @@ class FileSearchSqlTest {
                 CREATE TABLE file_entries (
                     path TEXT PRIMARY KEY, nameLower TEXT, lastModified INTEGER, isDir INTEGER,
                     category INTEGER, extension TEXT, pinyinFull TEXT DEFAULT '', pinyinInitials TEXT DEFAULT '',
-                    sourceType INTEGER NOT NULL DEFAULT 0
+                    sourceType INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0
                 )
                 """.trimIndent(),
             )
             statement.executeUpdate(
                 """
-                INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension) VALUES
-                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0, 1, 'pdf'),
-                    ('/Documents/简历.txt', '简历.txt', 40, 0, 1, 'txt'),
-                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0, 1, 'pdf'),
-                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1, 0, ''),
-                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0, 1, 'txt'),
-                    ('/Download/简历.jpg', '简历.jpg', 25, 0, 2, 'jpg'),
-                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0, 1, 'txt')
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension, size) VALUES
+                    ('/Download/2026前端简历.PDF', '2026前端简历.pdf', 30, 0, 1, 'pdf', 1024),
+                    ('/Documents/简历.txt', '简历.txt', 40, 0, 1, 'txt', 4096),
+                    ('/Download/旧简历.pdf', '旧简历.pdf', 10, 0, 1, 'pdf', 2048),
+                    ('/Download/简历目录.pdf', '简历目录.pdf', 50, 1, 0, '', 0),
+                    ('/Download/100%_ok.txt', '100%_ok.txt', 20, 0, 1, 'txt', 1023),
+                    ('/Download/简历.jpg', '简历.jpg', 25, 0, 2, 'jpg', 1025),
+                    ('/Download/100x_ok.txt', '100x_ok.txt', 20, 0, 1, 'txt', 2049)
                 """.trimIndent(),
             )
         }
@@ -92,11 +95,6 @@ class FileSearchSqlTest {
     }
 
     @Test
-    fun limitsInputToFiveTokens() {
-        assertEquals(listOf("a", "b", "c", "d", "e"), searchTokens("A b c d e f"))
-    }
-
-    @Test
     fun appliesCategoryAndInclusiveDateCutoffBeforeReturningResults() {
         assertEquals(listOf("/Download/简历.jpg"), search("简历", category = 2))
         assertEquals(
@@ -122,6 +120,68 @@ class FileSearchSqlTest {
         assertEquals(emptyList<String>(), search("", extensions = "/pdfx/"))
         assertEquals(emptyList<String>(), search("", extensions = ""))
         assertEquals(200, search("", extensions = "//").size)
+    }
+
+    @Test
+    fun combinesTypeTimeAndSourceWithoutGrantingAppDirectoryAccess() {
+        val publicFile = "/Download/2026前端简历.PDF"
+        val appFile = "/Android/data/example/recent.pdf"
+        database.createStatement().use {
+            it.executeUpdate(
+                """
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, category, extension, sourceType) VALUES
+                    ('$appFile', 'recent.pdf', 35, 0, 1, 'pdf', $SHIZUKU_SOURCE),
+                    ('/Android/data/example/old.pdf', 'old.pdf', 20, 0, 1, 'pdf', $SHIZUKU_SOURCE),
+                    ('/Android/data/example/new-pdf.jpg', 'new-pdf.jpg', 50, 0, 2, 'jpg', $SHIZUKU_SOURCE)
+                """.trimIndent(),
+            )
+        }
+        assertEquals(
+            listOf(appFile, publicFile),
+            search("pdf", category = 1, modifiedSince = 30, includeShizuku = true),
+        )
+        assertEquals(
+            listOf(publicFile),
+            search("pdf", 1, 30, includeShizuku = true, source = SearchSource.PublicStorage),
+        )
+        assertEquals(
+            listOf(appFile),
+            search("pdf", 1, 30, includeShizuku = true, source = SearchSource.AppDirectories),
+        )
+        assertEquals(emptyList<String>(), search("pdf", 1, 30, source = SearchSource.AppDirectories))
+    }
+
+    @Test
+    fun excludesSubstringsFromNamesFullPinyinAndInitials() {
+        assertEquals(listOf("/Download/简历.jpg"), search("JL -TXT -qianduan -jjl"))
+        assertEquals(emptyList<String>(), search("简历 -jianli"))
+        assertEquals(listOf("/Download/100x_ok.txt"), search("100 -%_"))
+    }
+
+    @Test
+    fun intersectsSyntaxExtensionsWithPickerExtensionsAndSizeBounds() {
+        val first = "/Download/2026前端简历.PDF"
+        val old = "/Download/旧简历.pdf"
+        assertEquals(listOf(first, old), search("ext:.PDF,jpg >=1k <=2KB", extensions = "/pdf/txt/"))
+        assertEquals(listOf("/Download/简历.jpg"), search("ext:pdf,jpg >1k <2k"))
+        assertEquals(listOf(old), search("ext:pdf >1k <=2kb"))
+        assertEquals(emptyList<String>(), search("ext:pdf >=2kb <2k"))
+        assertEquals(emptyList<String>(), search("ext:pdf", extensions = "/jpg/"))
+    }
+
+    @Test
+    fun appliesEachSortToTheFilteredResults() {
+        val first = "/Download/2026前端简历.PDF"
+        val old = "/Download/旧简历.pdf"
+        val text = "/Documents/简历.txt"
+        val query = "jl ext:pdf,txt"
+        assertEquals(listOf(text, first, old), search(query, sort = SearchSort.Modified))
+        assertEquals(listOf(text, old, first), search(query, sort = SearchSort.Size))
+        assertEquals(listOf(first, old, text), search(query, sort = SearchSort.Name))
+        assertEquals(
+            listOf("/Download/100%_ok.txt", "/Download/100x_ok.txt"),
+            search("100", sort = SearchSort.Modified),
+        )
     }
 
     @Test
@@ -201,14 +261,26 @@ class FileSearchSqlTest {
         modifiedSince: Long? = null,
         extensions: String? = null,
         includeShizuku: Boolean = false,
+        source: SearchSource = SearchSource.All,
+        sort: SearchSort = SearchSort.Modified,
     ): List<String> {
-        val tokens = searchTokens(input)
-        return database.prepareStatement(FILE_NAME_SEARCH).use { statement ->
+        val parsed = SearchQueryParser.parse(input)
+        val sql = when (sort) {
+            SearchSort.Modified -> FILE_NAME_SEARCH
+            SearchSort.Size -> FILE_SIZE_SEARCH
+            SearchSort.Name -> FILE_AZ_SEARCH
+        }
+        return database.prepareStatement(sql).use { statement ->
             statement.setBoolean(1, includeShizuku)
-            repeat(5) { index -> statement.setString(index + 2, tokens.getOrNull(index)) }
-            statement.setObject(7, category)
-            statement.setObject(8, modifiedSince)
-            statement.setString(9, extensions)
+            statement.setObject(2, source.sourceType)
+            repeat(5) { index -> statement.setString(index + 3, parsed.includeTokens.getOrNull(index)) }
+            repeat(3) { index -> statement.setString(index + 8, parsed.excludeTokens.getOrNull(index)) }
+            statement.setObject(11, category)
+            statement.setObject(12, modifiedSince)
+            statement.setString(13, extensions)
+            statement.setString(14, parsed.encodedExtensions)
+            statement.setObject(15, parsed.minSizeBytes)
+            statement.setObject(16, parsed.maxSizeBytes)
             statement.executeQuery().use { results ->
                 buildList {
                     while (results.next()) add(results.getString("path"))
