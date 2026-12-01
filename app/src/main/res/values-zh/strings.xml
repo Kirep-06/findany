@@ -35,6 +35,9 @@
         <item quantity="other">确定（已选 %1$d 个）</item>
     </plurals>
     <string name="search_placeholder">搜索文件名、拼音或路径</string>
+    <string name="widget_search_label">FindAny 文件搜索</string>
+    <string name="widget_search_description">从桌面打开 FindAny，即可开始搜索本机文件。</string>
+    <string name="widget_search_hint">搜索本机文件、拼音或路径</string>
     <string name="search_paste">粘贴路径</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_paste_invalid">剪贴板中没有存储路径。</string>

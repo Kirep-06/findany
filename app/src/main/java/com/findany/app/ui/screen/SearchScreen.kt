@@ -97,6 +97,7 @@ internal fun SearchScreen(
     model: SearchViewModel,
     picker: PickerSelection? = null,
     onSettings: (() -> Unit)? = null,
+    focusSearchRequest: Int = 0,
 ) {
     val query by model.query.collectAsStateWithLifecycle()
     val filter by model.filter.collectAsStateWithLifecycle()
@@ -132,6 +133,13 @@ internal fun SearchScreen(
 
     BackHandler(enabled = query.startsWith('/')) { navigate(parent?.path.orEmpty()) }
     LaunchedEffect(query, filters) { list.scrollToItem(0) }
+    LaunchedEffect(focusSearchRequest) {
+        if (focusSearchRequest != 0) {
+            actionsEntry = null
+            bookmarksOpen = false
+            pickingBookmark = false
+        }
+    }
 
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
@@ -150,6 +158,7 @@ internal fun SearchScreen(
             SearchField(
                 value = query,
                 onValueChange = model::setQuery,
+                focusSearchRequest = focusSearchRequest,
                 onPaste = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     val path = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
@@ -388,13 +397,18 @@ private fun indexStateLabel(state: IndexState): Int = when (state) {
 }
 
 @Composable
-private fun SearchField(value: String, onValueChange: (String) -> Unit, onPaste: () -> Unit) {
+private fun SearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    focusSearchRequest: Int,
+    onPaste: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     val window = LocalWindowInfo.current
     val keyboard = LocalSoftwareKeyboardController.current
     val colors = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge
-    LaunchedEffect(focus) {
+    LaunchedEffect(focusSearchRequest) {
         snapshotFlow { window.isWindowFocused }.first { it }
         focus.requestFocus()
         withFrameNanos { }

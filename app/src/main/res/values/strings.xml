@@ -39,6 +39,9 @@
         <item quantity="other">Confirm (%1$d selected)</item>
     </plurals>
     <string name="search_placeholder">Search by name, pinyin, or path</string>
+    <string name="widget_search_label">FindAny Search</string>
+    <string name="widget_search_description">Open FindAny and start searching local files from your home screen.</string>
+    <string name="widget_search_hint">Search local files, pinyin, or path</string>
     <string name="search_paste">Paste path</string>
     <string name="search_clear">Clear search</string>
     <string name="search_paste_invalid">Clipboard has no storage path.</string>
