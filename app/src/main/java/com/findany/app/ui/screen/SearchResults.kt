@@ -3,13 +3,10 @@ package com.findany.app.ui.screen
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,14 +24,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
-import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.PinyinConverter
 
 @Composable
@@ -146,15 +137,7 @@ internal fun SearchResultRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (focused) colors.surface else colors.surfaceVariant,
-                    contentColor = colors.onPrimaryContainer,
-                ) {
-                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                        FilePreview(entry)
-                    }
-                }
+                FileIconBadge(entry)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         name,
@@ -179,34 +162,6 @@ internal fun SearchResultRow(
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
             }
         }
-    }
-}
-
-@Composable
-private fun FilePreview(entry: FileEntryEntity) {
-    val thumbnail = if (LocalThumbnailLoader.canLoad(entry)) {
-        key(entry.path, entry.lastModified, entry.size, entry.category) {
-            produceState<ImageBitmap?>(initialValue = null) {
-                value = LocalThumbnailLoader.load(entry)?.asImageBitmap()
-            }.value
-        }
-    } else null
-    if (thumbnail != null) {
-        Image(thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    } else {
-        Icon(painterResource(fileIcon(entry)), null, Modifier.size(22.dp))
-    }
-}
-
-private fun fileIcon(entry: FileEntryEntity): Int {
-    if (entry.isDir) return R.drawable.ic_folder
-    return when (entry.category) {
-        FileCategory.IMAGE.code -> R.drawable.ic_image
-        FileCategory.VIDEO.code -> R.drawable.ic_video
-        FileCategory.AUDIO.code -> R.drawable.ic_audio
-        FileCategory.APK.code -> R.drawable.ic_package
-        FileCategory.ARCHIVE.code -> R.drawable.ic_archive
-        else -> R.drawable.ic_file
     }
 }
 

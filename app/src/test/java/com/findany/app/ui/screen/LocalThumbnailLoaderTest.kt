@@ -4,11 +4,9 @@ import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.data.indexer.FileCategory
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,6 +22,13 @@ class LocalThumbnailLoaderTest {
         lastModified = 1_000,
         isDir = false,
         sourceType = LOCAL_SOURCE,
+    )
+    private val apk = image.copy(
+        path = "/storage/emulated/0/DCIM/app.apk",
+        name = "app.apk",
+        nameLower = "app.apk",
+        extension = "apk",
+        category = FileCategory.APK.code,
     )
 
     @Test
@@ -42,7 +47,17 @@ class LocalThumbnailLoaderTest {
     }
 
     @Test
-    fun skipsNonLocalDirectoriesAndOtherTypesBeforeLoading() = runBlocking {
+    fun acceptsOnlyLocalSingleApkFilesForAppIcons() {
+        assertTrue(LocalThumbnailLoader.canLoad(apk))
+        assertTrue(LocalThumbnailLoader.canLoad(apk.copy(category = FileCategory.OTHER.code)))
+        assertFalse(LocalThumbnailLoader.canLoad(apk.copy(extension = "apks")))
+        assertFalse(LocalThumbnailLoader.canLoad(apk.copy(extension = "xapk")))
+        assertFalse(LocalThumbnailLoader.canLoad(apk.copy(sourceType = SHIZUKU_SOURCE)))
+        assertFalse(LocalThumbnailLoader.canLoad(apk.copy(isDir = true)))
+    }
+
+    @Test
+    fun skipsNonLocalDirectoriesAndOtherTypes() {
         val skipped = listOf(
             image.copy(sourceType = SHIZUKU_SOURCE),
             image.copy(sourceType = SHIZUKU_SOURCE, category = FileCategory.VIDEO.code),
@@ -52,7 +67,6 @@ class LocalThumbnailLoaderTest {
             .map { image.copy(category = it.code) }
         for (entry in skipped) {
             assertFalse(LocalThumbnailLoader.canLoad(entry))
-            assertNull(LocalThumbnailLoader.load(entry))
         }
     }
 

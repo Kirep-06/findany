@@ -1,14 +1,15 @@
 package com.findany.app.ui.screen
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.media.ThumbnailUtils
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
-import android.os.OperationCanceledException
 import android.util.LruCache
 import android.util.Size
 import androidx.core.graphics.createBitmap
@@ -17,7 +18,6 @@ import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.provider.SafeUriHelper
 import java.io.File
-import java.io.IOException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -37,9 +37,14 @@ internal object LocalThumbnailLoader {
     private val paths by lazy { SafeUriHelper(Environment.getExternalStorageDirectory()) }
     private val decoder = Dispatchers.IO.limitedParallelism(2)
 
-    fun canLoad(entry: FileEntryEntity): Boolean =
-        entry.sourceType == LOCAL_SOURCE && !entry.isDir &&
-            (entry.category == FileCategory.IMAGE.code || entry.category == FileCategory.VIDEO.code)
+    fun canLoad(entry: FileEntryEntity): Boolean {
+        if (entry.sourceType != LOCAL_SOURCE || entry.isDir) return false
+        return when (entry.extension) {
+            "apk" -> true
+            "apks", "xapk" -> false
+            else -> entry.category == FileCategory.IMAGE.code || entry.category == FileCategory.VIDEO.code
+        }
+    }
 
     fun cacheKey(entry: FileEntryEntity): String = "${entry.path}|${entry.lastModified}|${entry.size}"
 
@@ -55,7 +60,7 @@ internal object LocalThumbnailLoader {
         return sample
     }
 
-    suspend fun load(entry: FileEntryEntity): Bitmap? {
+    suspend fun load(context: Context, entry: FileEntryEntity): Bitmap? {
         if (!canLoad(entry)) return null
         val key = cacheKey(entry)
         cache.get(key)?.let { return it }
@@ -64,24 +69,42 @@ internal object LocalThumbnailLoader {
                 cache.get(key)?.let { return@withContext it }
                 val file = paths.resolveFile(File(entry.path)) ?: return@withContext null
                 ensureActive()
-                val bitmap = if (entry.category == FileCategory.IMAGE.code) {
-                    decodeImage(file)
-                } else {
-                    decodeVideo(file)
+                val bitmap = when {
+                    entry.extension == "apk" -> decodeApkIcon(context, entry.path)
+                    entry.category == FileCategory.IMAGE.code -> decodeImage(file)
+                    else -> decodeVideo(file)
                 }
                 ensureActive()
                 bitmap?.also { cache.put(key, it) }
             }
-        } catch (_: IOException) {
+        } catch (_: Exception) {
+            coroutineContext.ensureActive()
             null
         } catch (_: OutOfMemoryError) {
             null
-        } catch (_: SecurityException) {
-            null
-        } catch (_: OperationCanceledException) {
-            coroutineContext.ensureActive()
-            null
         }
+    }
+
+    private fun decodeApkIcon(context: Context, path: String): Bitmap? {
+        val packageManager = context.packageManager
+        val appInfo = packageManager.getPackageArchiveInfo(path, 0)?.applicationInfo ?: return null
+        if (appInfo.icon == 0) return null
+        appInfo.sourceDir = path
+        appInfo.publicSourceDir = path
+        val icon = appInfo.loadIcon(packageManager)
+        if (Build.VERSION.SDK_INT >= 30 && packageManager.isDefaultApplicationIcon(icon)) return null
+
+        val width = icon.intrinsicWidth
+        val height = icon.intrinsicHeight
+        val scale = THUMBNAIL_SIZE.toFloat() / maxOf(width, height, 1)
+        val targetWidth = if (width > 0 && height > 0) (width * scale).toInt().coerceAtLeast(1) else THUMBNAIL_SIZE
+        val targetHeight = if (width > 0 && height > 0) (height * scale).toInt().coerceAtLeast(1) else THUMBNAIL_SIZE
+        val left = (THUMBNAIL_SIZE - targetWidth) / 2
+        val top = (THUMBNAIL_SIZE - targetHeight) / 2
+        val bitmap = createBitmap(THUMBNAIL_SIZE, THUMBNAIL_SIZE, Bitmap.Config.ARGB_8888)
+        icon.setBounds(left, top, left + targetWidth, top + targetHeight)
+        icon.draw(Canvas(bitmap))
+        return bitmap
     }
 
     private suspend fun decodeImage(file: File): Bitmap? {
