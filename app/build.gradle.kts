@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -22,8 +23,8 @@ android {
         applicationId = "com.findany.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -68,6 +69,32 @@ kotlin {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+val roomSchema = layout.projectDirectory.file("schemas/com.findany.app.data.db.AppDatabase/1.json")
+val fileEntriesDdl = providers.fileContents(roomSchema).asText.map { json ->
+    val schema = JsonSlurper().parseText(json) as Map<*, *>
+    val database = schema["database"] as Map<*, *>
+    val entities = (database["entities"] as List<*>).filterIsInstance<Map<*, *>>()
+    val table = entities.single { it["tableName"] == "file_entries" }
+    val indices = (table["indices"] as List<*>).filterIsInstance<Map<*, *>>()
+    (listOf(table) + indices).joinToString("\n") {
+        (it["createSql"] as String).replace("\${TABLE_NAME}", "file_entries")
+    }
+}
+val fullBenchmark = providers.systemProperty("findany.benchmark")
+    .orElse(providers.environmentVariable("FINDANY_BENCHMARK"))
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+
+tasks.withType<Test>().configureEach {
+    val benchmarkEnabled = fullBenchmark.get()
+    val ddl = fileEntriesDdl.get()
+    inputs.property("findany.benchmark", benchmarkEnabled)
+    inputs.property("findany.fileEntriesDdl", ddl)
+    systemProperty("findany.benchmark", benchmarkEnabled)
+    systemProperty("findany.fileEntriesDdl", ddl)
+    testLogging.showStandardStreams = benchmarkEnabled
 }
 
 dependencies {

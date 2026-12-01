@@ -77,5 +77,6 @@ fi
 "@
 
 Write-Host "Running in ${containerName}: ./gradlew $($GradleArgs -join ' ')" -ForegroundColor Cyan
-docker exec -w /workspace $containerName bash -lc $cmd
+$benchmarkEnv = if (Test-Path Env:FINDANY_BENCHMARK) { @('-e', 'FINDANY_BENCHMARK') }
+docker exec @benchmarkEnv -w /workspace $containerName bash -lc $cmd
 exit $LASTEXITCODE
