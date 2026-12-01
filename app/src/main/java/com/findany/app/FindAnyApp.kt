@@ -41,10 +41,10 @@ internal class AppContainer(context: Context) {
     val storageRoot = Environment.getExternalStorageDirectory()
     private val mediaStore = MediaStoreWatcher(context.contentResolver)
     private val preferences = IndexPreferences(context)
-    val shizuku = ShizukuClient(context, preferences.shizukuEnabled)
-    val whitelist = ShizukuWhitelist(storageRoot)
+    val shizuku = ShizukuClient(context, storageRoot, preferences)
+    private val whitelist = ShizukuWhitelist(storageRoot)
     val relayCache = ShizukuRelayCache(context.cacheDir)
-    val shizukuRelay = ShizukuFileRelay(shizuku, whitelist, relayCache)
+    val shizukuRelay = ShizukuFileRelay(shizuku, relayCache)
 
     val searchRepository = FileSearchRepository(database, storageRoot, shizuku, whitelist, shizukuRelay)
 
@@ -54,7 +54,6 @@ internal class AppContainer(context: Context) {
         storageRoot.toPath(),
         preferences,
         shizuku,
-        whitelist,
         relayCache,
     )
 
@@ -63,7 +62,7 @@ internal class AppContainer(context: Context) {
     init {
         scope.launch { indexManager.maintainShizukuCache() }
         scope.launch {
-            shizuku.availability.collectLatest { if (it) indexManager.refreshShizuku(force = true) }
+            shizuku.configurationChanges.collectLatest { indexManager.refreshShizuku(force = true) }
         }
     }
 

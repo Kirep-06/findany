@@ -18,9 +18,9 @@ internal class SafeUriHelper(root: File) {
     fun resolveFile(file: File): File? = resolveStorageItem(file)?.takeIf { it.isFile }
 
     fun resolveStorageItem(file: File): File? = try {
-        if (chatPaths.rootFor(file.toPath(), allowRoot = true) != null || !file.exists()) null
+        if (chatPaths.isAppData(file.toPath()) || !file.exists()) null
         else paths.resolveFile(file.path)?.takeIf {
-            chatPaths.rootFor(it.toPath(), allowRoot = true) == null && it.canRead() && (it.isFile || it.isDirectory)
+            !chatPaths.isAppData(it.toPath()) && it.canRead() && (it.isFile || it.isDirectory)
         }
     } catch (_: IOException) {
         null
@@ -33,7 +33,7 @@ internal class SafeUriHelper(root: File) {
     suspend fun resolveActionFile(entry: FileEntryEntity, relay: suspend (FileEntryEntity) -> File?): File? =
         when (entry.sourceType) {
             LOCAL_SOURCE -> resolveFile(File(entry.path))
-            SHIZUKU_SOURCE -> if (!entry.isDir && chatPaths.filePath(entry.path) != null) relay(entry) else null
+            SHIZUKU_SOURCE -> if (!entry.isDir && chatPaths.appDataFilePath(entry.path) != null) relay(entry) else null
             else -> null
         }
 

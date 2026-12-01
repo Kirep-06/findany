@@ -1,6 +1,5 @@
 package com.findany.app.provider
 
-import com.findany.app.data.shizuku.ShizukuWhitelist
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -62,19 +61,27 @@ class FindAnyDocumentsProviderTest {
     }
 
     @Test
-    fun chatDocumentsUseSeparateIdsAndOnlyWhitelistDescendants() {
+    fun appDataFilesUseSeparateIdsForPresetsAndOtherApps() {
         val root = temporaryFolder.newFolder("storage")
-        val chatPath = ShizukuWhitelist(root).roots.last()
-        val file = chatPath.resolve("中文 简历.pdf")
         val ids = DocumentIds(root)
-        val id = "chat:Android/data/com.tencent.mm/MicroMsg/Download/中文 简历.pdf"
-        assertEquals(id, ids.chatIdFor(file))
-        assertEquals(file, ids.chatPath(id))
-        assertNull(ids.resolve(id))
-        assertNull(ids.chatIdFor(chatPath))
-        assertNull(ids.chatPath(id.replace("chat:", "path:")))
-        assertNull(ids.chatPath(id.replace("Download/", "Download-copy/")))
-        assertNull(ids.chatPath(id.replace("Download/", "Download/../Download/")))
+        for (relative in listOf(
+            "Android/data/com.tencent.mm/MicroMsg/Download/中文 简历.pdf",
+            "Android/data/com.example.unknown/files/报告.pdf",
+        )) {
+            val file = root.toPath().resolve(relative)
+            Files.createDirectories(file.parent)
+            file.toFile().writeText("pdf")
+            val id = "chat:$relative"
+            assertEquals(id, ids.chatIdFor(file))
+            assertEquals(file, ids.chatPath(id))
+            assertNull(ids.resolve(id))
+            assertNull(ids.resolve("path:$relative"))
+            assertNull(ids.chatPath("path:$relative"))
+        }
+        assertNull(ids.chatPath("chat:Android/data"))
+        assertNull(ids.chatPath("chat:Android/data/com.example.unknown"))
+        assertNull(ids.chatPath("chat:Android/data-copy/com.example.unknown/files/report.pdf"))
+        assertNull(ids.chatPath("chat:Android/data/com.example.unknown/files/../files/report.pdf"))
         assertNull(ids.chatPath("chat:Download/public.pdf"))
     }
 

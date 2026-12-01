@@ -165,7 +165,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
                 var count = 0
                 for (entry in repository.searchDocuments(query, extensions)) {
                     if (entry.sourceType == SHIZUKU_SOURCE) {
-                        if (!container.shizuku.canAccess) continue
+                        if (container.shizuku.searchScope?.filePath(entry.path) == null) continue
                         if (query.isBlank() && entry.size <= 0L) continue
                         val id = ids.chatIdFor(Paths.get(entry.path)) ?: continue
                         cursor.addChatFile(id, entry)

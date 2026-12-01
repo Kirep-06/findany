@@ -21,12 +21,12 @@ internal class DocumentIds(private val root: File) {
         return "$pathPrefix$relative".takeIf { relativePath(it, pathPrefix) != null }
     }
 
-    fun chatIdFor(path: Path): String? = chat.rootFor(path)?.let {
+    fun chatIdFor(path: Path): String? = chat.appDataFilePath(path.toString())?.let {
         chatPrefix + root.toPath().relativize(path).joinToString("/")
     }
 
     fun chatPath(id: String): Path? = relativePath(id, chatPrefix)?.let(root.toPath()::resolve)
-        ?.takeIf { chat.rootFor(it) != null }
+        ?.let { chat.appDataFilePath(it.toString()) }
 
     fun resolve(id: String, ignored: Set<Path> = emptySet()): File? {
         return try {

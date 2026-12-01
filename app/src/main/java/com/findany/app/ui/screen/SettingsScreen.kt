@@ -19,12 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +35,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.findany.app.R
 import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.shizuku.ShizukuStatus
+import com.findany.app.data.shizuku.ShizukuWhitelist
 import com.findany.app.ui.SearchViewModel
 import java.text.DateFormat
 import java.util.Date
@@ -170,6 +174,8 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
 private fun ShizukuSettings(model: SearchViewModel) {
     val enabled by model.shizukuEnabled.collectAsStateWithLifecycle()
     val status by model.shizukuStatus.collectAsStateWithLifecycle()
+    val directories by model.shizukuDirectories.collectAsStateWithLifecycle()
+    var addingCustomRoot by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val title = stringResource(R.string.settings_shizuku_toggle)
     val (label, guide) = when (status) {
@@ -231,10 +237,7 @@ private fun ShizukuSettings(model: SearchViewModel) {
                 }
                 ShizukuStatus.Unauthorized -> {
                     FilledTonalButton(
-                        onClick = {
-                            if (!enabled) model.setShizukuEnabled(true)
-                            model.requestShizukuPermission()
-                        },
+                        onClick = model::requestShizukuPermission,
                         shape = CircleShape,
                     ) {
                         Text(stringResource(R.string.shizuku_grant))
@@ -243,7 +246,93 @@ private fun ShizukuSettings(model: SearchViewModel) {
                 ShizukuStatus.Ready -> Unit
             }
         }
+        if (enabled) {
+            Surface(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                val scanAllTitle = stringResource(R.string.shizuku_scan_all)
+                SettingsRow(scanAllTitle, detail = stringResource(R.string.shizuku_scan_all_desc)) {
+                    Switch(
+                        checked = directories.scanAll,
+                        onCheckedChange = model::setShizukuScanAll,
+                        modifier = Modifier.semantics { contentDescription = scanAllTitle },
+                    )
+                }
+            }
+            if (!directories.scanAll) {
+                for (preset in ShizukuWhitelist.presets) {
+                    val name = stringResource(preset.labelRes)
+                    SettingsDivider()
+                    SettingsRow(name) {
+                        Switch(
+                            checked = preset.id in directories.enabledPresets,
+                            onCheckedChange = { model.setShizukuPreset(preset.id, it) },
+                            modifier = Modifier.semantics { contentDescription = name },
+                        )
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(
+                    stringResource(R.string.shizuku_add_custom_root),
+                    icon = Icons.Default.Add,
+                    onClick = { addingCustomRoot = true },
+                )
+                for (path in directories.customRoots.sorted()) {
+                    SettingsDivider()
+                    SettingsRow(path) {
+                        SettingsRemoveButton(stringResource(R.string.shizuku_remove_custom_root, path)) {
+                            model.setShizukuCustomRoot(path, false)
+                        }
+                    }
+                }
+            }
+        }
     }
+    if (addingCustomRoot && enabled && !directories.scanAll) {
+        ShizukuCustomRootDialog(
+            onDismiss = { addingCustomRoot = false },
+            onAdd = {
+                model.setShizukuCustomRoot(it, true)
+                addingCustomRoot = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun ShizukuCustomRootDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val path = input.trim()
+    val valid = ShizukuWhitelist.isValidCustomRoot(path)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.shizuku_add_custom_root)) },
+        text = {
+            TextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text(stringResource(R.string.shizuku_custom_root_label)) },
+                supportingText = {
+                    val message = if (path.isNotEmpty() && !valid) R.string.shizuku_custom_root_invalid
+                    else R.string.shizuku_custom_root_example
+                    Text(stringResource(message))
+                },
+                isError = path.isNotEmpty() && !valid,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(path) }, enabled = valid) {
+                Text(stringResource(R.string.shizuku_custom_root_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        },
+    )
 }
 
 private fun openShizukuStore(context: Context) {
@@ -340,7 +429,7 @@ private fun SettingsRow(
         }
         trailing()
         if (onClick != null) {
-            Icon(Icons.Default.KeyboardArrowRight, null, tint = colors.onSurfaceVariant.copy(alpha = 0.55f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant.copy(alpha = 0.55f))
         }
     }
 }

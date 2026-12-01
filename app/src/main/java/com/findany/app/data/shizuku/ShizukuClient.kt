@@ -11,9 +11,12 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import androidx.core.content.ContextCompat
+import com.findany.app.data.indexer.IndexPreferences
+import com.findany.app.data.indexer.ShizukuDirectories
 import java.io.DataInputStream
+import java.io.File
 import java.io.IOException
-import java.nio.file.Paths
+import java.nio.file.Path
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -32,14 +35,46 @@ internal enum class ShizukuStatus { NotInstalled, NotRunning, Unauthorized, Read
 
 internal data class ChatFile(val path: String, val size: Long, val lastModified: Long, val isDir: Boolean)
 
-internal class ShizukuClient(private val context: Context, val enabled: StateFlow<Boolean>) {
+internal class ShizukuClient(
+    private val context: Context,
+    private val storageRoot: File,
+    private val preferences: IndexPreferences,
+) {
+    val enabled: StateFlow<Boolean> = preferences.shizukuEnabled
     private val mutableStatus = MutableStateFlow(ShizukuStatus.NotInstalled)
     val status = mutableStatus.asStateFlow()
-    val availability = combine(enabled, status) { on, state -> on && state == ShizukuStatus.Ready }.distinctUntilChanged()
     val canAccess get() = enabled.value && status.value == ShizukuStatus.Ready
 
+    @Volatile
+    private var cachedScope: Pair<ShizukuDirectories, ShizukuWhitelist>? = null
+    val currentScope: ShizukuWhitelist?
+        get() {
+            if (!enabled.value || storageRoot.path != ShizukuWhitelist.ownerStorage) return null
+            val settings = preferences.shizukuDirectories.value
+            val ignored = preferences.ignoredDirectories.value
+            cachedScope?.let { (previousSettings, scope) ->
+                if (settings == previousSettings && ignored == scope.ignoredDirectories) return scope
+            }
+            return ShizukuWhitelist(storageRoot, settings.scanAll, settings.relativeRoots, ignored).also {
+                cachedScope = settings to it
+            }
+        }
+    val configurationChanges = combine(enabled, status, preferences.shizukuDirectories, preferences.ignoredDirectories) {
+            _, _, _, _ -> currentScope to canAccess
+    }.distinctUntilChanged()
+
+    // Hide old rows during a scope change until the index has been pruned.
+    private val mutableIndexedScope = MutableStateFlow<ShizukuWhitelist?>(null)
+    val indexedScope = mutableIndexedScope.asStateFlow()
+    val searchScope get() = if (canAccess) currentScope?.takeIf { it == indexedScope.value } else null
+    val searchScopeChanges = combine(configurationChanges, indexedScope) { _, _ -> searchScope }.distinctUntilChanged()
+
+    fun markIndexed(scope: ShizukuWhitelist?) {
+        mutableIndexedScope.value = scope
+    }
+
     private val args = Shizuku.UserServiceArgs(ComponentName(context, ChatDirectoryService::class.java))
-        .processNameSuffix("chat_index").daemon(false).version(1)
+        .processNameSuffix("chat_index").daemon(false).version(2)
     // Only the main dispatcher accesses the connection and its callbacks.
     private var connection: Connection? = null
 
@@ -98,21 +133,24 @@ internal class ShizukuClient(private val context: Context, val enabled: StateFlo
         }
     }
 
-    suspend fun scan(rootIndex: Int, whitelist: ShizukuWhitelist): List<ChatFile> {
-        val root = whitelist.roots[rootIndex]
-        val stream = call { it.scan(rootIndex) } ?: throw IOException("Chat directory service unavailable")
+    suspend fun scan(root: Path, whitelist: ShizukuWhitelist): List<ChatFile> {
+        val roots = if (whitelist.scanAllAppData) emptyList()
+        else listOf(storageRoot.toPath().relativize(root).joinToString("/"))
+        val stream = call { it.scan(whitelist.scanAllAppData, roots, whitelist.ignoredDirectories.toList()) }
+            ?: throw IOException("App directory service unavailable")
         val jobContext = coroutineContext
         return DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(stream).buffered()).use { input ->
             buildList {
                 while (input.readBoolean()) {
                     jobContext.ensureActive()
-                    if (!canAccess) throw IOException("Chat directory indexing is unavailable")
+                    if (!canAccess || currentScope != whitelist) throw IOException("App directory scan scope changed")
                     val path = input.readUTF()
                     val size = input.readLong()
                     val modified = input.readLong()
                     val directory = input.readBoolean()
-                    if (whitelist.rootFor(Paths.get(path), allowRoot = directory) != root || size < 0) {
-                        throw IOException("Invalid chat file metadata")
+                    val entry = whitelist.indexedPath(path, directory)
+                    if (entry == null || !entry.startsWith(root) || size < 0) {
+                        throw IOException("Invalid app file metadata")
                     }
                     add(ChatFile(path, size, modified, directory))
                 }
@@ -120,7 +158,14 @@ internal class ShizukuClient(private val context: Context, val enabled: StateFlo
         }
     }
 
-    suspend fun openRead(path: String): ParcelFileDescriptor? = call { it.openRead(path) }
+    suspend fun openRead(path: String, scope: ShizukuWhitelist): ParcelFileDescriptor? {
+        if (currentScope != scope || scope.filePath(path) == null) return null
+        return call {
+            if (currentScope == scope) {
+                it.openRead(path, scope.scanAllAppData, scope.relativeRoots, scope.ignoredDirectories.toList())
+            } else null
+        }
+    }
 
     suspend fun close() = withContext(Dispatchers.Main.immediate) {
         connection?.let(::disconnect)

@@ -12,21 +12,23 @@ import kotlinx.coroutines.ensureActive
 
 internal class ShizukuFileRelay(
     private val client: ShizukuClient,
-    private val whitelist: ShizukuWhitelist,
     private val cache: ShizukuRelayCache,
 ) {
     suspend fun copy(entry: FileEntryEntity, checkCancellation: () -> Unit = {}): File? {
         if (entry.sourceType != SHIZUKU_SOURCE || entry.isDir) return null
-        val path = whitelist.filePath(entry.path) ?: return null
+        val scope = client.currentScope ?: return null
+        val path = scope.filePath(entry.path) ?: return null
         val jobContext = coroutineContext
         val checkAccess = {
             jobContext.ensureActive()
             checkCancellation()
-            if (!client.canAccess) throw FileNotFoundException("Chat file access unavailable")
+            if (!client.canAccess || client.currentScope != scope) {
+                throw FileNotFoundException("App file access unavailable")
+            }
         }
         return try {
             checkAccess()
-            val descriptor = client.openRead(entry.path) ?: return null
+            val descriptor = client.openRead(entry.path, scope) ?: return null
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                 val length = descriptor.statSize
                 if (length < 0) return null

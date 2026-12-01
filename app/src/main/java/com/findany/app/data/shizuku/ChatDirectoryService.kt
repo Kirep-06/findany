@@ -12,6 +12,7 @@ import androidx.annotation.Keep
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -25,17 +26,22 @@ import kotlin.system.exitProcess
 @Keep
 class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
     private val appUid = context.applicationInfo.uid
-    private val whitelist = ShizukuWhitelist(File(ShizukuWhitelist.ownerStorage))
     private val scanner = Executors.newSingleThreadExecutor()
 
-    override fun scan(rootIndex: Int): ParcelFileDescriptor {
+    override fun scan(
+        scanAllAppData: Boolean,
+        relativeRoots: List<String>,
+        ignoredDirectories: List<String>,
+    ): ParcelFileDescriptor {
         requireAppCaller()
-        val root = whitelist.roots.getOrNull(rootIndex) ?: throw IllegalArgumentException("Unknown chat directory")
+        val whitelist = whitelist(scanAllAppData, relativeRoots, ignoredDirectories)
         val (reader, writer) = ParcelFileDescriptor.createPipe()
         scanner.execute {
             try {
                 DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(writer).buffered()).use { output ->
-                    walk(root, output)
+                    for (root in whitelist.roots) {
+                        if (whitelist.shouldWalkRoot(root)) walk(root, whitelist, output)
+                    }
                     output.writeBoolean(false)
                 }
             } catch (_: IOException) {
@@ -47,8 +53,14 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
         return reader
     }
 
-    override fun openRead(path: String): ParcelFileDescriptor? {
+    override fun openRead(
+        path: String,
+        scanAllAppData: Boolean,
+        relativeRoots: List<String>,
+        ignoredDirectories: List<String>,
+    ): ParcelFileDescriptor? {
         requireAppCaller()
+        val whitelist = whitelist(scanAllAppData, relativeRoots, ignoredDirectories)
         val file = whitelist.resolve(path) ?: return null
         return try {
             val parent = file.toPath().parent
@@ -61,6 +73,9 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
         }
     }
 
+    private fun whitelist(scanAllAppData: Boolean, relativeRoots: List<String>, ignoredDirectories: List<String>) =
+        ShizukuWhitelist(File(ShizukuWhitelist.ownerStorage), scanAllAppData, relativeRoots, ignoredDirectories.toSet())
+
     override fun destroy() {
         if (Binder.getCallingUid() != Process.myUid()) throw SecurityException("Invalid service caller")
         exitProcess(0)
@@ -72,31 +87,41 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
         ) throw SecurityException("Invalid chat directory caller")
     }
 
-    private fun walk(root: Path, output: DataOutputStream) {
+    private fun walk(root: Path, whitelist: ShizukuWhitelist, output: DataOutputStream) {
         val pending = ArrayDeque<Path>()
         pending.add(root)
         while (pending.isNotEmpty()) {
             val directory = pending.removeLast()
-            if (!isCanonical(directory)) continue
-            val descriptor = openVerified(directory, directory.toString(), directory = true) ?: continue
+            val descriptor = try {
+                if (!isCanonical(directory, whitelist)) continue
+                openVerified(directory, directory.toString(), directory = true) ?: continue
+            } catch (exception: AccessDeniedException) {
+                if (!whitelist.scanAllAppData || directory == root) throw exception
+                continue
+            }
             descriptor.use {
                 val anchor = Paths.get("${descriptorPath(it)}/.")
                 // A pinned parent keeps directory enumeration confined even if its original name is replaced.
                 Files.walkFileTree(anchor, emptySet(), 1, object : SimpleFileVisitor<Path>() {
                     override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        writeEntry(output, directory, attrs)
+                        if (directory != whitelist.appData) writeEntry(output, directory, attrs)
                         return FileVisitResult.CONTINUE
                     }
 
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         val child = directory.resolve(file.fileName)
-                        if (attrs.isDirectory) pending.add(child)
-                        else if (attrs.isRegularFile && isCanonical(child)) writeEntry(output, child, attrs)
+                        val allowed = whitelist.rootFor(child, attrs.isDirectory) == root
+                        if (allowed && attrs.isDirectory) pending.add(child)
+                        else if (allowed && attrs.isRegularFile && isCanonical(child, whitelist)) {
+                            writeEntry(output, child, attrs)
+                        }
                         return FileVisitResult.CONTINUE
                     }
 
                     override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                        if (exc is NoSuchFileException && file != anchor) return FileVisitResult.CONTINUE
+                        if (file != anchor && (exc is NoSuchFileException ||
+                                (whitelist.scanAllAppData && exc is AccessDeniedException))
+                        ) return FileVisitResult.CONTINUE
                         throw exc
                     }
                 })
@@ -113,9 +138,12 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
         output.writeBoolean(attrs.isDirectory)
     }
 
-    private fun isCanonical(path: Path): Boolean = try {
+    private fun isCanonical(path: Path, whitelist: ShizukuWhitelist): Boolean = try {
         whitelist.isCanonical(path)
     } catch (_: NoSuchFileException) {
+        false
+    } catch (exception: AccessDeniedException) {
+        if (!whitelist.scanAllAppData || path == whitelist.appData) throw exception
         false
     }
 
@@ -126,6 +154,7 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
         } catch (exception: ErrnoException) {
             when (exception.errno) {
                 OsConstants.ENOENT, OsConstants.ENOTDIR, OsConstants.ELOOP -> return null
+                OsConstants.EACCES, OsConstants.EPERM -> throw AccessDeniedException(path)
             }
             throw IOException("Cannot open chat content", exception)
         }

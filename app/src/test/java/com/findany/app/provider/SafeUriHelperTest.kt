@@ -3,7 +3,6 @@ package com.findany.app.provider
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
-import com.findany.app.data.shizuku.ShizukuWhitelist
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -69,11 +68,12 @@ class SafeUriHelperTest {
     }
 
     @Test
-    fun chatFilesRequireTheirOwnSourceAndNeverFallBackToDirectStorageAccess() = runBlocking {
+    fun appDataFilesRequireTheirOwnSourceAndNeverFallBackToDirectStorageAccess() = runBlocking {
         val root = temporaryFolder.newFolder("storage").canonicalFile
-        val chatRoot = ShizukuWhitelist(root).roots.first()
-        Files.createDirectories(chatRoot)
-        val source = chatRoot.resolve("chat.pdf").toFile().apply { writeText("private") }
+        val source = File(root, "Android/data/com.example.unknown/files/report.pdf").apply {
+            parentFile!!.mkdirs()
+            writeText("private")
+        }
         val relayFile = temporaryFolder.newFile("relay.pdf")
         val entry = FileEntryEntity(
             source.path, source.name, source.name, source.parent!!,
@@ -92,7 +92,7 @@ class SafeUriHelperTest {
         try {
             Files.createSymbolicLink(link, target)
         } catch (exception: IOException) {
-            if (!System.getProperty("os.name").startsWith("Windows")) throw exception
+            if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) throw exception
             assumeNoException(exception)
         }
     }

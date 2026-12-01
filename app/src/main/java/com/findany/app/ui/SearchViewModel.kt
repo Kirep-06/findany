@@ -77,6 +77,7 @@ internal class SearchViewModel(
     val lastScanTime = indexManager.lastScanTime
     val ignoredDirectories = indexManager.ignoredDirectories
     val shizukuEnabled = indexManager.shizukuEnabled
+    val shizukuDirectories = indexManager.shizukuDirectories
     val shizukuStatus = indexManager.shizukuStatus
     val fileCount = repository.fileCount.stateIn(viewModelScope, Sharing, 0L)
     val bookmarks = repository.bookmarks.stateIn(viewModelScope, Sharing, emptyList())
@@ -164,7 +165,24 @@ internal class SearchViewModel(
         viewModelScope.launch { indexManager.setShizukuEnabled(enabled) }
     }
 
-    fun requestShizukuPermission() = indexManager.requestShizukuPermission()
+    fun requestShizukuPermission() {
+        viewModelScope.launch {
+            if (!shizukuEnabled.value) indexManager.setShizukuEnabled(true)
+            indexManager.requestShizukuPermission()
+        }
+    }
+
+    fun setShizukuScanAll(enabled: Boolean) {
+        viewModelScope.launch { indexManager.setShizukuScanAll(enabled) }
+    }
+
+    fun setShizukuPreset(id: String, enabled: Boolean) {
+        viewModelScope.launch { indexManager.setShizukuPreset(id, enabled) }
+    }
+
+    fun setShizukuCustomRoot(path: String, enabled: Boolean) {
+        viewModelScope.launch { indexManager.setShizukuCustomRoot(path, enabled) }
+    }
 
     fun refreshShizukuStatus() = indexManager.refreshShizukuStatus()
 

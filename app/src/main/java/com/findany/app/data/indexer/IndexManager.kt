@@ -39,7 +39,6 @@ internal class IndexManager(
     private val root: Path,
     private val preferences: IndexPreferences,
     private val shizuku: ShizukuClient,
-    private val whitelist: ShizukuWhitelist,
     private val relayCache: ShizukuRelayCache,
 ) {
     private val dao = database.fileDao()
@@ -52,6 +51,7 @@ internal class IndexManager(
     val ignoredDirectories = preferences.ignoredDirectories
     val lastScanTime = preferences.lastScanTime
     val shizukuEnabled = preferences.shizukuEnabled
+    val shizukuDirectories = preferences.shizukuDirectories
     val shizukuStatus = shizuku.status
 
     suspend fun refresh() = coroutineScope {
@@ -79,11 +79,30 @@ internal class IndexManager(
         }
     }
 
+    suspend fun setShizukuScanAll(enabled: Boolean) = updateShizukuDirectories { it.copy(scanAll = enabled) }
+
+    suspend fun setShizukuPreset(id: String, enabled: Boolean) = updateShizukuDirectories {
+        it.copy(enabledPresets = if (enabled) it.enabledPresets + id else it.enabledPresets - id)
+    }
+
+    suspend fun setShizukuCustomRoot(path: String, enabled: Boolean) = updateShizukuDirectories {
+        if (!ShizukuWhitelist.isValidCustomRoot(path)) it
+        else it.copy(customRoots = if (enabled) it.customRoots + path else it.customRoots - path)
+    }
+
+    private suspend fun updateShizukuDirectories(update: (ShizukuDirectories) -> ShizukuDirectories) =
+        shizukuSettingsMutex.withLock {
+            val current = shizukuDirectories.value
+            val updated = update(current)
+            if (updated != current) preferences.setShizukuDirectories(updated)
+        }
+
     suspend fun maintainShizukuCache() = shizukuSettingsMutex.withLock { cleanShizukuData() }
 
     private suspend fun cleanShizukuData() = withContext(Dispatchers.IO) {
         if (!shizukuEnabled.value) shizukuIndexMutex.withLock {
             lastShizukuScan = null
+            shizuku.markIndexed(null)
             try {
                 dao.clearEntries(SHIZUKU_SOURCE)
             } catch (_: SQLiteException) {
@@ -100,38 +119,51 @@ internal class IndexManager(
     }
 
     suspend fun refreshShizuku(force: Boolean = false) = withContext(Dispatchers.IO) {
-        if (!shizuku.canAccess) return@withContext
         shizukuIndexMutex.withLock {
+            val whitelist = shizuku.currentScope ?: return@withLock
+            if (shizuku.indexedScope.value != whitelist) {
+                try {
+                    database.withTransaction {
+                        dao.entriesBySource(SHIZUKU_SOURCE).asSequence()
+                            .filter { whitelist.indexedPath(it.path, it.isDir) == null }
+                            .map { it.path }.chunked(500).forEach { dao.removeEntries(it, SHIZUKU_SOURCE) }
+                    }
+                    shizuku.markIndexed(whitelist)
+                    lastShizukuScan = null
+                } catch (_: SQLiteException) {
+                    // Keep rows hidden and retry cleanup on the next refresh.
+                    return@withLock
+                }
+            }
             if (!shizuku.canAccess) return@withLock
             val started = SystemClock.elapsedRealtime()
             if (!force && lastShizukuScan?.let { started - it < 5_000L } == true) return@withLock
             lastShizukuScan = started
-            val snapshots = whitelist.roots.mapIndexedNotNull { index, root ->
-                if (!shizuku.canAccess) return@withLock
+            val snapshots = whitelist.roots.filter(whitelist::shouldWalkRoot).mapNotNull { root ->
+                if (!shizuku.canAccess || shizuku.currentScope != whitelist) return@withLock
                 try {
-                    root to shizuku.scan(index, whitelist)
+                    root to shizuku.scan(root, whitelist)
                 } catch (_: IOException) {
                     // Keep the previous entries for a temporarily inaccessible directory.
                     null
                 }
             }.toMap()
-            if (snapshots.isEmpty() || !shizuku.canAccess) return@withLock
+            if (snapshots.isEmpty() || !shizuku.canAccess || shizuku.currentScope != whitelist) return@withLock
             try {
                 database.withTransaction {
-                    val previous = dao.entriesBySource(SHIZUKU_SOURCE)
-                        .filter { whitelist.rootFor(Paths.get(it.path), allowRoot = true) in snapshots }
-                        .associateBy { it.path }.toMutableMap()
-                    val updates = snapshots.values.asSequence().flatten().mapNotNull { file ->
+                    val previous = dao.entriesBySource(SHIZUKU_SOURCE).asSequence()
+                        .filter { whitelist.rootFor(Paths.get(it.path), it.isDir) in snapshots }
+                        .associateByTo(mutableMapOf()) { it.path }
+                    snapshots.values.asSequence().flatten().mapNotNull { file ->
                         val old = previous.remove(file.path)
                         if (old?.lastModified == file.lastModified && old.size == file.size && old.isDir == file.isDir) {
                             null
                         } else indexedEntry(Paths.get(file.path), file.size, file.lastModified, file.isDir, SHIZUKU_SOURCE)
-                    }.toList()
+                    }.chunked(500).forEach { dao.upsertEntries(it) }
                     previous.keys.chunked(500).forEach { dao.removeEntries(it, SHIZUKU_SOURCE) }
-                    updates.chunked(500).forEach { dao.upsertEntries(it) }
                 }
             } catch (_: SQLiteException) {
-                // A failed chat scan leaves public search available.
+                // A failed app directory scan leaves public search available.
             }
         }
     }
