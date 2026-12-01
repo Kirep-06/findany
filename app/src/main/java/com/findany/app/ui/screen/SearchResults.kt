@@ -2,31 +2,31 @@ package com.findany.app.ui.screen
 
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,15 +39,12 @@ import androidx.compose.ui.unit.dp
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.indexer.PinyinConverter
+import com.findany.app.ui.theme.SoftCard
 
 @Composable
 internal fun DirectoryHeader(path: String, saved: Boolean, onParent: (() -> Unit)?, onBookmark: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        Modifier.fillMaxWidth().padding(bottom = 10.dp),
-        shape = MaterialTheme.shapes.large,
-        shadowElevation = 1.dp,
-    ) {
+    SoftCard(Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -76,14 +73,11 @@ internal fun DirectoryHeader(path: String, saved: Boolean, onParent: (() -> Unit
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SearchResultRow(
     entry: FileEntryEntity,
     parentPath: String,
     includeTokens: List<String>,
-    first: Boolean,
-    last: Boolean,
     focused: Boolean,
     checked: Boolean?,
     enabled: Boolean,
@@ -91,17 +85,13 @@ internal fun SearchResultRow(
     onMore: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val top = if (first) 28.dp else 0.dp
-    val bottom = if (last) 28.dp else 0.dp
-    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
     val highlightStyle = SpanStyle(
-        color = colors.onPrimaryContainer,
-        background = colors.primaryContainer,
+        color = colors.primary,
         fontWeight = FontWeight.Bold,
     )
     val name = remember(entry.name, includeTokens, highlightStyle) { highlightName(entry.name, includeTokens, highlightStyle) }
     val context = LocalContext.current
-    val metadata = if (entry.isDir) parentPath else {
+    val metadata = if (entry.isDir) null else {
         val size = remember(context, entry.size) { Formatter.formatShortFileSize(context, entry.size) }
         val now = System.currentTimeMillis()
         val modified = if (now - entry.lastModified in 0 until DateUtils.MINUTE_IN_MILLIS) {
@@ -109,7 +99,7 @@ internal fun SearchResultRow(
         } else {
             DateUtils.getRelativeTimeSpanString(entry.lastModified, now, DateUtils.MINUTE_IN_MILLIS).toString()
         }
-        "$parentPath · $size · $modified"
+        "$size · $modified"
     }
     val moreLabel = if (onMore != null) stringResource(R.string.file_more, entry.name) else null
     val rowAction = if (checked != null) {
@@ -124,42 +114,48 @@ internal fun SearchResultRow(
         )
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = if (focused) colors.primaryContainer else colors.surface,
-        contentColor = if (focused) colors.onPrimaryContainer else colors.onSurface,
-        shadowElevation = if (first && last) 1.dp else 0.dp,
-    ) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth().then(rowAction).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FileIconBadge(entry)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    SoftCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        val focusHighlight = if (focused) {
+            Modifier.padding(4.dp).clip(MaterialTheme.shapes.medium).background(colors.primaryContainer)
+        } else Modifier
+        val supportingColor = if (focused) colors.onPrimaryContainer else colors.onSurfaceVariant
+        Row(
+            Modifier.fillMaxWidth().then(focusHighlight).then(rowAction)
+                .padding(start = 12.dp, end = if (onMore == null && checked == null) 12.dp else 4.dp, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileIconBadge(entry)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    name,
+                    color = if (focused) colors.onPrimaryContainer else colors.onSurface,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    parentPath, color = supportingColor, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                )
+                if (metadata != null) {
                     Text(
-                        name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        metadata, color = if (focused) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        metadata, color = supportingColor,
                         style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (checked != null) {
-                    Checkbox(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.size(44.dp))
-                } else if (onMore != null) {
-                    IconButton(onClick = onMore) {
-                        Icon(Icons.Default.MoreVert, moreLabel, tint = colors.onSurfaceVariant)
+            }
+            if (checked != null) {
+                Checkbox(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.size(44.dp))
+            } else if (onMore != null) {
+                IconButton(onClick = onMore, enabled = enabled) {
+                    Box(
+                        Modifier.size(34.dp).background(colors.surfaceVariant, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.MoreVert, moreLabel, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
                     }
                 }
-            }
-            if (!last) {
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
             }
         }
     }

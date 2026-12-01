@@ -28,6 +28,7 @@
     <string name="filter_images">Images</string>
     <string name="filter_videos">Videos</string>
     <string name="filter_apk">APK</string>
+    <string name="filter_audio">Audio</string>
     <string name="filter_archives">Archives</string>
     <string name="filter_requested_type">Requested types</string>
     <string name="picker_title">Select files</string>
@@ -79,9 +80,10 @@
     <string name="settings_title">Settings</string>
     <string name="settings_back">Back to search</string>
     <string name="settings_index">File index</string>
+    <string name="settings_indexed_files">Files indexed</string>
     <string name="settings_last_scan">Last scan</string>
     <string name="settings_never_scanned">No completed scan</string>
-    <string name="settings_rebuild">Rebuild index</string>
+    <string name="settings_rebuild">Refresh index now</string>
     <string name="settings_bookmarks">Bookmarked folders</string>
     <string name="settings_bookmarks_desc">Save frequently used folders and tap a bookmark to browse it.</string>
     <string name="settings_ignored">Ignored folders</string>

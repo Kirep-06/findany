@@ -9,12 +9,19 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -23,20 +30,21 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -46,12 +54,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,8 +73,12 @@ import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.data.shizuku.ShizukuWhitelist
 import com.findany.app.ui.SearchViewModel
+import com.findany.app.ui.theme.InsetIcon
+import com.findany.app.ui.theme.SoftCard
+import com.findany.app.ui.theme.SoftIconButton
 import java.io.File
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
 
 private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
@@ -99,43 +112,28 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit, onOpenDi
 
     BackHandler(onBack = onBack)
     Surface(color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(shape = CircleShape, shadowElevation = 1.dp) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))
-                    }
+                SoftIconButton(onClick = onBack, diameter = 42.dp) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back), Modifier.size(20.dp))
                 }
                 Text(
                     stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
                 item {
-                    SettingsGroup(stringResource(R.string.settings_index)) {
-                        SettingsRow(
-                            pluralStringResource(R.plurals.index_file_count, count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count),
-                            icon = Icons.Default.Info,
-                        ) { IndexBadge(state) }
-                        SettingsDivider()
-                        SettingsRow(
-                            stringResource(R.string.settings_last_scan),
-                            detail = formattedScan ?: stringResource(R.string.settings_never_scanned),
-                            icon = Icons.Default.DateRange,
-                        )
-                        SettingsDivider()
-                        SettingsRow(
-                            stringResource(R.string.settings_rebuild), icon = Icons.Default.Refresh,
-                            enabled = state is IndexState.Ready || state == IndexState.Failed,
-                            onClick = model::refreshIndex,
-                        )
-                    }
+                    IndexOverview(state, count, formattedScan, model::refreshIndex)
                 }
                 item {
                     SettingsGroup(
@@ -210,6 +208,65 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit, onOpenDi
 }
 
 @Composable
+private fun IndexOverview(state: IndexState, count: Long, lastScan: String?, onRefresh: () -> Unit) {
+    val indexedCount = if (state is IndexState.Scanning) state.fileCount else count
+    val formattedCount = remember(indexedCount) { NumberFormat.getIntegerInstance().format(indexedCount) }
+    SettingsGroup(
+        title = stringResource(R.string.settings_index),
+        headerTrailing = { IndexBadge(state) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IndexMetric(
+                    label = stringResource(R.string.settings_indexed_files),
+                    value = formattedCount,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                ) {
+                    Icon(painterResource(R.drawable.ic_file), null, Modifier.size(18.dp))
+                }
+                IndexMetric(
+                    label = stringResource(R.string.settings_last_scan),
+                    value = lastScan ?: stringResource(R.string.settings_never_scanned),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                ) {
+                    Icon(Icons.Default.DateRange, null, Modifier.size(18.dp))
+                }
+            }
+            Button(
+                onClick = onRefresh,
+                enabled = state is IndexState.Ready || state == IndexState.Failed,
+                modifier = Modifier.fillMaxWidth(),
+                shape = CircleShape,
+            ) {
+                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.settings_rebuild), Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun IndexMetric(label: String, value: String, modifier: Modifier, icon: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier, shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                InsetIcon(size = 28.dp, accented = true, icon = icon)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun ShizukuSettings(model: SearchViewModel) {
     val enabled by model.shizukuEnabled.collectAsStateWithLifecycle()
     val status by model.shizukuStatus.collectAsStateWithLifecycle()
@@ -224,7 +281,7 @@ private fun ShizukuSettings(model: SearchViewModel) {
         ShizukuStatus.Ready -> R.string.shizuku_ready to R.string.shizuku_offline_guide
     }
     SettingsGroup(stringResource(R.string.settings_shizuku)) {
-        SettingsRow(title) {
+        SettingsRow(title, icon = Icons.Default.Settings) {
             Switch(
                 checked = enabled,
                 onCheckedChange = model::setShizukuEnabled,
@@ -232,63 +289,69 @@ private fun ShizukuSettings(model: SearchViewModel) {
             )
         }
         SettingsDivider()
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceVariant,
         ) {
-            val colors = MaterialTheme.colorScheme
-            Surface(
-                color = if (status == ShizukuStatus.Ready) colors.primaryContainer else colors.surfaceVariant,
-                contentColor = if (status == ShizukuStatus.Ready) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                shape = CircleShape,
+            Column(
+                Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    stringResource(label),
-                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            Text(stringResource(guide), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            when (status) {
-                ShizukuStatus.NotInstalled -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    color = if (status == ShizukuStatus.Ready) colors.primaryContainer else colors.surfaceContainerLowest,
+                    contentColor = if (status == ShizukuStatus.Ready) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        stringResource(label),
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Text(stringResource(guide), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                when (status) {
+                    ShizukuStatus.NotInstalled -> {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { openShizukuStore(context) },
+                                shape = CircleShape,
+                            ) {
+                                Text(stringResource(R.string.shizuku_open_store))
+                            }
+                            TextButton(
+                                onClick = { openExternalUrl(context, SHIZUKU_DOWNLOAD_URL) },
+                                shape = CircleShape,
+                            ) {
+                                Text(stringResource(R.string.shizuku_open_website))
+                            }
+                        }
+                    }
+                    ShizukuStatus.NotRunning -> {
                         FilledTonalButton(
-                            onClick = { openShizukuStore(context) },
+                            onClick = { launchShizukuApp(context) },
                             shape = CircleShape,
                         ) {
-                            Text(stringResource(R.string.shizuku_open_store))
+                            Text(stringResource(R.string.shizuku_open_app))
                         }
-                        OutlinedButton(
-                            onClick = { openExternalUrl(context, SHIZUKU_DOWNLOAD_URL) },
+                    }
+                    ShizukuStatus.Unauthorized -> {
+                        FilledTonalButton(
+                            onClick = model::requestShizukuPermission,
                             shape = CircleShape,
                         ) {
-                            Text(stringResource(R.string.shizuku_open_website))
+                            Text(stringResource(R.string.shizuku_grant))
                         }
                     }
+                    ShizukuStatus.Ready -> Unit
                 }
-                ShizukuStatus.NotRunning -> {
-                    FilledTonalButton(
-                        onClick = { launchShizukuApp(context) },
-                        shape = CircleShape,
-                    ) {
-                        Text(stringResource(R.string.shizuku_open_app))
-                    }
-                }
-                ShizukuStatus.Unauthorized -> {
-                    FilledTonalButton(
-                        onClick = model::requestShizukuPermission,
-                        shape = CircleShape,
-                    ) {
-                        Text(stringResource(R.string.shizuku_grant))
-                    }
-                }
-                ShizukuStatus.Ready -> Unit
             }
         }
         if (enabled) {
             Surface(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 val scanAllTitle = stringResource(R.string.shizuku_scan_all)
@@ -347,6 +410,9 @@ private fun ShizukuCustomRootDialog(onDismiss: () -> Unit, onAdd: (String) -> Un
     val valid = ShizukuWhitelist.isValidCustomRoot(path)
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
         title = { Text(stringResource(R.string.shizuku_add_custom_root)) },
         text = {
             TextField(
@@ -360,6 +426,14 @@ private fun ShizukuCustomRootDialog(onDismiss: () -> Unit, onAdd: (String) -> Un
                 },
                 isError = path.isNotEmpty() && !valid,
                 singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    errorIndicatorColor = Color.Transparent,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
@@ -414,12 +488,25 @@ private fun launchShizukuApp(context: Context) {
 }
 
 @Composable
-private fun SettingsGroup(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            title, Modifier.padding(start = 12.dp),
-            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun SettingsGroup(
+    title: String,
+    subtitle: String? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                title, Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            headerTrailing?.invoke()
+        }
         if (subtitle != null) {
             Text(
                 subtitle,
@@ -428,12 +515,7 @@ private fun SettingsGroup(title: String, subtitle: String? = null, content: @Com
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Surface(
-            Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surface,
-            shape = MaterialTheme.shapes.extraLarge,
-            shadowElevation = 1.dp,
-        ) {
+        SoftCard(Modifier.fillMaxWidth()) {
             Column { content() }
         }
     }
@@ -455,8 +537,10 @@ private fun SettingsRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon == null) Icon(painterResource(R.drawable.ic_folder), null, tint = colors.onSurfaceVariant)
-        else Icon(icon, null, tint = colors.onSurfaceVariant)
+        InsetIcon {
+            if (icon == null) Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(18.dp))
+            else Icon(icon, null, Modifier.size(18.dp))
+        }
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
             Text(
                 title, style = MaterialTheme.typography.bodyLarge,
@@ -476,7 +560,7 @@ private fun SettingsRow(
 
 @Composable
 private fun SettingsDivider() {
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    HorizontalDivider(Modifier.padding(start = 64.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable

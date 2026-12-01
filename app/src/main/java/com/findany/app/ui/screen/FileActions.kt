@@ -12,8 +12,10 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -35,10 +37,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.findany.app.R
@@ -46,6 +52,8 @@ import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.provider.fileMimeType
 import com.findany.app.ui.SearchViewModel
+import com.findany.app.ui.theme.InsetIcon
+import com.findany.app.ui.theme.SoftSheetShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,8 +67,9 @@ internal fun FileActionsSheet(
     var details by remember(entry.path) { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = SoftSheetShape,
         containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -68,32 +77,45 @@ internal fun FileActionsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (details) {
-                Text(stringResource(R.string.file_details), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    stringResource(R.string.file_details), Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                )
                 FileDetails(entry)
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.file_close_details)) }
             } else {
-                Text(
-                    entry.name, style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FileIconBadge(entry)
+                    Text(
+                        entry.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Surface(
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Column {
-                        ActionRow(R.string.file_share, icon = { Icon(Icons.Default.Share, null) }) {
+                        ActionRow(R.string.file_share, icon = { Icon(Icons.Default.Share, null, Modifier.size(18.dp)) }) {
                             onDismiss()
                             onShare()
                         }
-                        ActionRow(R.string.file_copy_path, icon = { Icon(painterResource(R.drawable.ic_clipboard), null) }) {
+                        ActionRow(R.string.file_copy_path, icon = {
+                            Icon(painterResource(R.drawable.ic_clipboard), null, Modifier.size(18.dp))
+                        }) {
                             onDismiss()
                             onCopyPath()
                         }
-                        ActionRow(R.string.file_show_folder, icon = { Icon(painterResource(R.drawable.ic_folder), null) }) {
+                        ActionRow(R.string.file_show_folder, icon = {
+                            Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(18.dp))
+                        }) {
                             onDismiss()
                             onShowFolder()
                         }
-                        ActionRow(R.string.file_details, icon = { Icon(Icons.Default.Info, null) }, last = true) {
+                        ActionRow(R.string.file_details, icon = { Icon(Icons.Default.Info, null, Modifier.size(18.dp)) }, last = true) {
                             details = true
                         }
                     }
@@ -107,12 +129,12 @@ internal fun FileActionsSheet(
 private fun ActionRow(label: Int, icon: @Composable () -> Unit, last: Boolean = false, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(stringResource(label)) },
-        leadingContent = icon,
+        leadingContent = { InsetIcon(accented = true, icon = icon) },
         modifier = Modifier.clickable(onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     )
     if (!last) {
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.surface)
+        HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -123,12 +145,16 @@ private fun FileDetails(entry: FileEntryEntity) {
         context, entry.lastModified,
         DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME,
     )
-    SelectionContainer {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            DetailValue(R.string.file_detail_path, entry.path)
-            DetailValue(R.string.file_detail_type, fileMimeType(entry.extension))
-            DetailValue(R.string.file_detail_size, Formatter.formatShortFileSize(context, entry.size))
-            DetailValue(R.string.file_detail_modified, date)
+    Surface(
+        Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        SelectionContainer {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DetailValue(R.string.file_detail_path, entry.path)
+                DetailValue(R.string.file_detail_type, fileMimeType(entry.extension))
+                DetailValue(R.string.file_detail_size, Formatter.formatShortFileSize(context, entry.size))
+                DetailValue(R.string.file_detail_modified, date)
+            }
         }
     }
 }

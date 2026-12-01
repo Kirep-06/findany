@@ -25,6 +25,7 @@
     <string name="filter_images">图片</string>
     <string name="filter_videos">视频</string>
     <string name="filter_apk">APK</string>
+    <string name="filter_audio">音频</string>
     <string name="filter_archives">压缩包</string>
     <string name="filter_requested_type">请求的类型</string>
     <string name="picker_title">选择文件</string>
@@ -75,9 +76,10 @@
     <string name="settings_title">设置</string>
     <string name="settings_back">返回搜索</string>
     <string name="settings_index">文件索引</string>
+    <string name="settings_indexed_files">已索引文件数</string>
     <string name="settings_last_scan">上次扫描</string>
     <string name="settings_never_scanned">尚未完成扫描</string>
-    <string name="settings_rebuild">全量重建索引</string>
+    <string name="settings_rebuild">立即刷新索引</string>
     <string name="settings_bookmarks">收藏目录</string>
     <string name="settings_bookmarks_desc">收藏常用目录，点击即可在搜索页浏览。</string>
     <string name="settings_ignored">忽略目录</string>

@@ -69,7 +69,7 @@ internal fun fileBadgeLabel(extension: String): FileBadgeLabel? {
     }
 }
 
-private val badgeShape = RoundedCornerShape(10.dp)
+private val badgeShape = RoundedCornerShape(14.dp)
 
 @Composable
 internal fun FileIconBadge(entry: FileEntryEntity) {
@@ -97,7 +97,7 @@ internal fun FileIconBadge(entry: FileEntryEntity) {
     val foreground = if (dark) palette.darkForeground else palette.lightForeground
 
     Box(
-        modifier = Modifier.size(40.dp).clip(badgeShape).background(background).clearAndSetSemantics {},
+        modifier = Modifier.size(46.dp).clip(badgeShape).background(background).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         when {

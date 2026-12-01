@@ -47,6 +47,7 @@ internal enum class SearchFilter(@StringRes val label: Int, val category: FileCa
     Images(R.string.filter_images, FileCategory.IMAGE),
     Videos(R.string.filter_videos, FileCategory.VIDEO),
     Apk(R.string.filter_apk, FileCategory.APK),
+    Audio(R.string.filter_audio, FileCategory.AUDIO),
     Archives(R.string.filter_archives, FileCategory.ARCHIVE),
     RequestedType(R.string.filter_requested_type),
     Recent(R.string.filter_recent), // Retained for saved state from before time had its own filter.

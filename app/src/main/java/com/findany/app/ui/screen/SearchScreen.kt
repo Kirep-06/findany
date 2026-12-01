@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -62,6 +65,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +83,8 @@ import com.findany.app.ui.SearchFilters
 import com.findany.app.ui.SearchTime
 import com.findany.app.ui.SearchViewModel
 import com.findany.app.ui.theme.LocalIndexReadyColors
+import com.findany.app.ui.theme.SoftCard
+import com.findany.app.ui.theme.SoftIconButton
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -131,8 +137,8 @@ internal fun SearchScreen(
 
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxSize().safeDrawingPadding(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SearchTopBar(indexState, picker, onSettings?.let { open ->
                 {
@@ -151,7 +157,7 @@ internal fun SearchScreen(
                     else Toast.makeText(context, R.string.search_paste_invalid, Toast.LENGTH_SHORT).show()
                 },
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
                 FilterBar(filter, model.pickerCategory, model.pickerMime?.label, model.pickerMime != null, model::setFilter)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -173,8 +179,21 @@ internal fun SearchScreen(
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = list,
-                contentPadding = PaddingValues(top = 2.dp, bottom = 4.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (query.isBlank() && sort == SearchSort.Modified && result?.entries?.isNotEmpty() == true) {
+                    item(key = "recent") {
+                        SoftCard(Modifier.fillMaxWidth()) {
+                            Text(
+                                stringResource(R.string.documents_recent),
+                                Modifier.padding(horizontal = 16.dp, vertical = 12.dp).semantics { heading() },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 if (directory != null) {
                     item(key = "location") {
                         val saved = bookmarks.any { it.path == directory.path }
@@ -198,11 +217,7 @@ internal fun SearchScreen(
                     }
                     if (message != null) {
                         item(key = "message") {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.extraLarge,
-                                shadowElevation = 1.dp,
-                            ) {
+                            SoftCard(Modifier.fillMaxWidth()) {
                                 Text(
                                     stringResource(message),
                                     Modifier.padding(20.dp),
@@ -213,13 +228,11 @@ internal fun SearchScreen(
                     }
                 }
                 if (result != null) {
-                    itemsIndexed(result.entries, key = { _, entry -> entry.path }) { index, entry ->
+                    items(result.entries, key = { entry -> entry.path }) { entry ->
                         SearchResultRow(
                             entry = entry,
                             parentPath = model.relativePath(entry.parentPath),
                             includeTokens = result.includeTokens,
-                            first = index == 0,
-                            last = index == result.entries.lastIndex,
                             focused = entry.path == result.focusedPath,
                             checked = if (picker?.allowMultiple == true && !entry.isDir) {
                                 entry.path in selectedPaths
@@ -238,7 +251,7 @@ internal fun SearchScreen(
                 Button(
                     onClick = { picker.onConfirm() },
                     enabled = selection.isNotEmpty() && !picker.returning,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     shape = CircleShape,
                 ) {
                     Text(pluralStringResource(R.plurals.picker_confirm, selection.size, selection.size))
@@ -267,14 +280,14 @@ private fun SearchTopBar(
     onSettings: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             stringResource(if (picker == null) R.string.app_name else R.string.picker_title),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.headlineMedium,
+            Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -295,17 +308,13 @@ private fun SearchTopBar(
             }
         }
         if (picker != null) {
-            Surface(shape = CircleShape, shadowElevation = 1.dp) {
-                IconButton(onClick = picker.onCancel) {
-                    Icon(Icons.Default.Clear, stringResource(R.string.picker_cancel))
-                }
+            SoftIconButton(onClick = picker.onCancel) {
+                Icon(Icons.Default.Clear, stringResource(R.string.picker_cancel), Modifier.size(20.dp))
             }
         }
         if (onSettings != null) {
-            Surface(shape = CircleShape, shadowElevation = 1.dp) {
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
-                }
+            SoftIconButton(onClick = onSettings) {
+                Icon(Icons.Default.Settings, stringResource(R.string.settings_title), Modifier.size(20.dp))
             }
         }
     }
@@ -363,10 +372,9 @@ private fun SearchField(
         keyboard?.show()
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        shadowElevation = 1.dp,
+    SoftCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = CircleShape,
     ) {
         BasicTextField(
             value = value,
@@ -379,10 +387,10 @@ private fun SearchField(
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
             decorationBox = { field ->
                 Row(
-                    Modifier.padding(start = 16.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                    Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Search, null, tint = colors.onSurfaceVariant)
+                    Icon(Icons.Default.Search, null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
                     Box(Modifier.weight(1f).padding(start = 10.dp)) {
                         if (value.isEmpty()) {
                             Text(
@@ -436,13 +444,14 @@ private fun FilterBar(
                 onClick = { onSelect(filter) },
                 modifier = Modifier.semantics { this.selected = active },
                 shape = CircleShape,
-                color = if (active) colors.primary else colors.surfaceVariant,
-                contentColor = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                color = if (active) colors.primary else colors.surface,
+                contentColor = if (active) Color.White else colors.onSurfaceVariant,
             ) {
                 Text(
                     label,
                     Modifier.widthIn(max = 240.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -451,6 +460,7 @@ private fun FilterBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> SearchOptionMenu(
     selected: T,
@@ -465,7 +475,7 @@ private fun <T> SearchOptionMenu(
         Surface(
             onClick = { expanded = true },
             shape = CircleShape,
-            color = if (active) colors.primaryContainer else colors.surfaceVariant,
+            color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
             contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
         ) {
             Row(
@@ -476,12 +486,19 @@ private fun <T> SearchOptionMenu(
                 Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp))
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = MaterialTheme.shapes.medium,
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 2.dp,
+        ) {
             for (option in options) {
                 DropdownMenuItem(
                     text = { Text(stringResource(label(option))) },
                     modifier = Modifier.semantics { this.selected = option == selected },
-                    trailingIcon = { if (option == selected) Icon(Icons.Default.Check, null) },
+                    trailingIcon = { if (option == selected) Icon(Icons.Default.Check, null, tint = colors.onPrimaryContainer) },
                     onClick = {
                         expanded = false
                         onSelect(option)
@@ -509,34 +526,36 @@ private fun sourceLabel(source: SearchSource): Int = when (source) {
 @Composable
 private fun SearchStatusBar(state: IndexState, count: Long, elapsedMs: Long?, onRefresh: () -> Unit) {
     val currentCount = if (state is IndexState.Scanning) state.fileCount else count
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            val indexed = pluralStringResource(
-                R.plurals.index_file_count, currentCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), currentCount,
-            )
-            val time = elapsedMs?.let { stringResource(R.string.search_elapsed, it) }
-            Text(
-                if (time == null) indexed else "$indexed · $time",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (state is IndexState.Ready && state.skipped > 0) {
+    SoftCard(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                val indexed = pluralStringResource(
+                    R.plurals.index_file_count, currentCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), currentCount,
+                )
+                val time = elapsedMs?.let { stringResource(R.string.search_elapsed, it) }
                 Text(
-                    pluralStringResource(R.plurals.index_skipped, state.skipped.toInt(), state.skipped),
-                    style = MaterialTheme.typography.labelSmall,
+                    if (time == null) indexed else "$indexed · $time",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state is IndexState.Ready && state.skipped > 0) {
+                    Text(
+                        pluralStringResource(R.plurals.index_skipped, state.skipped.toInt(), state.skipped),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        }
-        IconButton(
-            onClick = onRefresh,
-            enabled = state !is IndexState.Scanning && state != IndexState.Preparing,
-        ) {
-            Icon(Icons.Default.Refresh, stringResource(R.string.search_refresh))
+            IconButton(
+                onClick = onRefresh,
+                enabled = state !is IndexState.Scanning && state != IndexState.Preparing,
+            ) {
+                Icon(Icons.Default.Refresh, stringResource(R.string.search_refresh), Modifier.size(20.dp))
+            }
         }
     }
 }

@@ -4,17 +4,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,11 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.findany.app.R
 import com.findany.app.ui.SearchViewModel
+import com.findany.app.ui.theme.InsetIcon
+import com.findany.app.ui.theme.SoftSheetShape
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -79,22 +86,26 @@ internal fun DirectoryPickerSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
         sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = SoftSheetShape,
         containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
     ) {
         Column(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                title, Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            )
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (parent != null) {
@@ -102,12 +113,8 @@ internal fun DirectoryPickerSheet(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.search_parent))
                         }
                     } else {
-                        Box(Modifier.padding(start = 8.dp)) {
-                            Icon(
-                                painterResource(R.drawable.ic_folder),
-                                null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                        InsetIcon(accented = true) {
+                            Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(20.dp))
                         }
                     }
                     Text(
@@ -115,17 +122,21 @@ internal fun DirectoryPickerSheet(
                         Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
                     )
                 }
             }
             Surface(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().weight(1f, fill = false),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
-                if (!loading && children.isEmpty()) {
+                if (loading) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                } else if (children.isEmpty()) {
                     Text(
                         stringResource(R.string.directory_picker_empty),
                         Modifier.padding(18.dp),
@@ -133,20 +144,21 @@ internal fun DirectoryPickerSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    LazyColumn(Modifier.heightIn(min = 120.dp, max = 300.dp)) {
+                    LazyColumn(
+                        Modifier.heightIn(min = 120.dp, max = 300.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
                         itemsIndexed(children, key = { _, dir -> dir.path }) { index, dir ->
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clickable { currentPath = dir.path }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .heightIn(min = 54.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_folder),
-                                    null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                InsetIcon(accented = true) {
+                                    Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(18.dp))
+                                }
                                 Text(
                                     dir.name,
                                     Modifier.weight(1f),
@@ -155,15 +167,15 @@ internal fun DirectoryPickerSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Icon(
-                                    Icons.Default.KeyboardArrowRight,
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                 )
                             }
                             if (index < children.lastIndex) {
                                 HorizontalDivider(
-                                    Modifier.padding(horizontal = 14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
+                                    Modifier.padding(start = 60.dp, end = 12.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
                                 )
                             }
                         }
