@@ -47,6 +47,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -265,13 +266,21 @@ private fun IndexMetric(label: String, value: String, modifier: Modifier, icon: 
     }
 }
 
+internal fun shouldShowShizukuDirectoryControls(enabled: Boolean, status: ShizukuStatus): Boolean =
+    enabled && status == ShizukuStatus.Ready
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShizukuSettings(model: SearchViewModel) {
     val enabled by model.shizukuEnabled.collectAsStateWithLifecycle()
     val status by model.shizukuStatus.collectAsStateWithLifecycle()
     val directories by model.shizukuDirectories.collectAsStateWithLifecycle()
+    val showDirectoryControls = shouldShowShizukuDirectoryControls(enabled, status)
+    val showCustomRootControls = showDirectoryControls && !directories.scanAll
     var addingCustomRoot by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showCustomRootControls) {
+        if (!showCustomRootControls) addingCustomRoot = false
+    }
     val context = LocalContext.current
     val title = stringResource(R.string.settings_shizuku_toggle)
     val (label, guide) = when (status) {
@@ -348,7 +357,7 @@ private fun ShizukuSettings(model: SearchViewModel) {
                 }
             }
         }
-        if (enabled) {
+        if (showDirectoryControls) {
             Surface(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 shape = MaterialTheme.shapes.medium,
@@ -363,7 +372,7 @@ private fun ShizukuSettings(model: SearchViewModel) {
                     )
                 }
             }
-            if (!directories.scanAll) {
+            if (showCustomRootControls) {
                 for (preset in ShizukuWhitelist.presets) {
                     val name = stringResource(preset.labelRes)
                     SettingsDivider()
@@ -392,7 +401,7 @@ private fun ShizukuSettings(model: SearchViewModel) {
             }
         }
     }
-    if (addingCustomRoot && enabled && !directories.scanAll) {
+    if (addingCustomRoot && showCustomRootControls) {
         ShizukuCustomRootDialog(
             onDismiss = { addingCustomRoot = false },
             onAdd = {
