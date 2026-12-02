@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.findany.app.R
+import com.findany.app.provider.PickerPolicy
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.search.SearchSort
@@ -111,7 +112,6 @@ internal fun SearchScreen(
     val filters = SearchFilters(filter, time, source, sort)
     val latest by model.results.collectAsStateWithLifecycle()
     val result = latest?.takeIf { it.query == query && it.filters == filters }
-    val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
     val indexState by model.indexState.collectAsStateWithLifecycle()
     val indexedCount by model.fileCount.collectAsStateWithLifecycle()
     val selection by model.selection.collectAsStateWithLifecycle()
@@ -123,16 +123,27 @@ internal fun SearchScreen(
     val scope = rememberCoroutineScope()
     val directory = result?.directory
     val parent = directory?.parentFile?.takeIf { model.relativePath(directory.path) != "/" }
-    val rootName = stringResource(R.string.search_storage_root)
     val navigate: (String) -> Unit = { path ->
         keyboard?.hide()
-        model.setQuery(path)
+        model.navigateTo(path)
     }
-    val openFile: (FileEntryEntity) -> Unit = picker?.onFileClick ?: { entry ->
-        scope.launch { launchFileIntent(context, model, entry, share = false) }
+    val openFile: (FileEntryEntity) -> Unit = { entry ->
+        when {
+            picker == null -> scope.launch { launchFileIntent(context, model, entry, share = false) }
+            !picker.allowMultiple -> picker.onFileClick(entry)
+            else -> {
+                val updated = model.toggleFile(entry)
+                if (!updated || model.selection.value.size == PickerPolicy.maxSelection) {
+                    Toast.makeText(
+                        context, context.getString(R.string.picker_selection_limit, PickerPolicy.maxSelection), Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
     }
 
-    BackHandler(enabled = query.startsWith('/')) { navigate(parent?.path.orEmpty()) }
+    BackHandler(enabled = query.firstOrNull { !it.isWhitespace() } == '/') { navigate(parent?.path.orEmpty()) }
+    BackHandler(enabled = picker?.returning == true) { picker?.onCancel?.invoke() }
     LaunchedEffect(query, filters) { list.scrollToItem(0) }
 
     Surface(color = MaterialTheme.colorScheme.background) {
@@ -152,9 +163,13 @@ internal fun SearchScreen(
                 onPaste = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     val path = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
-                        ?.getItemAt(0)?.text?.toString()?.trimStart()?.trimEnd('\r', '\n')
-                    if (path?.startsWith('/') == true) navigate(path)
-                    else Toast.makeText(context, R.string.search_paste_invalid, Toast.LENGTH_SHORT).show()
+                        ?.getItemAt(0)?.text?.toString()
+                    if (path != null && path.firstOrNull { !it.isWhitespace() } == '/') {
+                        keyboard?.hide()
+                        model.setQuery(path)
+                    } else {
+                        Toast.makeText(context, R.string.search_paste_invalid, Toast.LENGTH_SHORT).show()
+                    }
                 },
             )
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -196,15 +211,9 @@ internal fun SearchScreen(
                 }
                 if (directory != null) {
                     item(key = "location") {
-                        val saved = bookmarks.any { it.path == directory.path }
                         DirectoryHeader(
-                            model.relativePath(directory.path), saved,
+                            model.relativePath(directory.path),
                             onParent = parent?.let { { navigate(it.path) } },
-                            onBookmark = {
-                                model.setBookmark(directory, saved = !saved, fallbackName = rootName) {
-                                    Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
-                                }
-                            },
                         )
                     }
                 }

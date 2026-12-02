@@ -2,6 +2,7 @@ package com.findany.app.data.indexer
 
 import com.findany.app.data.db.DirectoryStampEntity
 import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.IndexedFileMetadata
 import com.findany.app.data.db.LOCAL_SOURCE
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -9,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,23 @@ internal fun isIgnoredDirectory(relativePath: Path, userIgnored: Set<Path> = emp
             relativePath.getName(1).toString().lowercase() in ignoredAndroidDirectories) ||
         userIgnored.any { relativePath.startsWith(it) }
 }
+
+internal fun Set<String>.toIgnoredPaths(): Set<Path> {
+    if (isEmpty()) return emptySet()
+    return mapNotNullTo(HashSet()) { value ->
+        try {
+            Paths.get(value).normalize().takeIf {
+                it.root == null && it.toString().isNotEmpty() && it.getName(0).toString() != ".."
+            }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+}
+
+internal fun isIgnoredStorageItem(relative: Path, directory: Boolean, ignored: Set<Path>): Boolean =
+    ignored.any { relative.startsWith(it) } ||
+        (if (directory) relative else relative.parent)?.let { isIgnoredDirectory(it) } == true
 
 internal fun needsDirectoryScan(saved: Long?, current: Long, forced: Boolean): Boolean =
     forced || saved == null || saved == UNSCANNED_DIRECTORY || saved != current
@@ -67,7 +86,31 @@ internal data class ScanBatch(
     val skipped: Long,
 )
 
+internal sealed interface LocalFileCheck {
+    data object Gone : LocalFileCheck
+    data class Present(val metadata: IndexedFileMetadata) : LocalFileCheck
+}
+
 internal class StorageScanner {
+    fun checkLocalFile(root: Path, canonicalRoot: Path, file: Path, ignored: Set<Path>): LocalFileCheck? {
+        if (file == root || !file.startsWith(root) || file.normalize() != file) return null
+        val relative = root.relativize(file)
+        if (isIgnoredStorageItem(relative, directory = false, ignored)) return null
+        return try {
+            val attributes = Files.readAttributes(file, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            if (!attributes.isRegularFile || file.toRealPath() != canonicalRoot.resolve(relative)) LocalFileCheck.Gone
+            else LocalFileCheck.Present(IndexedFileMetadata(
+                file.toString(), attributes.size(), attributes.lastModifiedTime().toMillis(),
+            ))
+        } catch (_: NoSuchFileException) {
+            LocalFileCheck.Gone
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     fun scan(root: Path, ignored: Set<Path> = emptySet()) = scan(root, root, Int.MAX_VALUE, ignored)
 
     fun scanCommonDirectory(root: Path, relativePath: String, ignored: Set<Path> = emptySet()) =
@@ -116,7 +159,9 @@ internal class StorageScanner {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 context.ensureActive()
                 if (file == start) throw IOException("Storage path is not a traversable directory")
-                if (attrs.isRegularFile || (attrs.isDirectory && !isIgnoredDirectory(root.relativize(file), ignored))) {
+                if ((attrs.isRegularFile || attrs.isDirectory) &&
+                    !isIgnoredStorageItem(root.relativize(file), attrs.isDirectory, ignored)
+                ) {
                     addEntry(file, attrs)
                 }
                 return FileVisitResult.CONTINUE

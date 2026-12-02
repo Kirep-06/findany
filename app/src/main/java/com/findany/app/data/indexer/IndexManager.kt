@@ -5,8 +5,11 @@ import android.os.SystemClock
 import androidx.room.withTransaction
 import com.findany.app.data.db.AppDatabase
 import com.findany.app.data.db.DirectoryStampEntity
+import com.findany.app.data.db.FileEntryEntity
+import com.findany.app.data.db.IndexedFileMetadata
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
+import com.findany.app.data.repository.StoragePaths
 import com.findany.app.data.shizuku.ShizukuClient
 import com.findany.app.data.shizuku.ShizukuRelayCache
 import com.findany.app.data.shizuku.ShizukuWhitelist
@@ -16,9 +19,12 @@ import java.nio.file.DirectoryIteratorException
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -40,12 +46,17 @@ internal class IndexManager(
     private val preferences: IndexPreferences,
     private val shizuku: ShizukuClient,
     private val relayCache: ShizukuRelayCache,
+    private val appScope: CoroutineScope,
+    private val hasStorageAccess: () -> Boolean,
+    onBackgroundRefreshComplete: () -> Unit,
 ) {
     private val dao = database.fileDao()
+    private val shizukuScanDao = database.shizukuScanDao()
     private val mutex = Mutex()
     private val tsCategoryMutex = Mutex()
     private val shizukuIndexMutex = Mutex()
     private val shizukuSettingsMutex = Mutex()
+    private val ignoredSettingsMutex = Mutex()
     private var lastShizukuScan: Long? = null
     private val mutableState = MutableStateFlow<IndexState>(IndexState.Preparing)
     val state = mutableState.asStateFlow()
@@ -54,14 +65,28 @@ internal class IndexManager(
     val shizukuEnabled = preferences.shizukuEnabled
     val shizukuDirectories = preferences.shizukuDirectories
     val shizukuStatus = shizuku.status
+    private val backgroundRefresh = IndexRefreshScheduler(
+        appScope, SystemClock::elapsedRealtime, ::refreshInBackground, onBackgroundRefreshComplete,
+    )
 
     suspend fun refresh() = coroutineScope {
         launch { refreshShizuku(force = true) }
         withContext(Dispatchers.IO) { mutex.withLock { syncIndex(rebuild = true) } }
     }
 
-    suspend fun refreshIncremental() = withContext(Dispatchers.IO) {
-        mutex.withLock { syncIndex(rebuild = false) }
+    fun requestBackgroundRefresh(mediaPaths: Set<String>? = null, force: Boolean = false) =
+        backgroundRefresh.request(mediaPaths, force)
+
+    private suspend fun refreshInBackground(mediaPaths: Set<String>): Boolean = coroutineScope {
+        if (!hasStorageAccess()) return@coroutineScope false
+        shizuku.refreshStatus()
+        val chatRefresh = launch { refreshShizuku() }
+        val ready = mutex.withLock {
+            syncIndex(rebuild = false, mediaPaths)
+            mutableState.value is IndexState.Ready
+        }
+        chatRefresh.join()
+        ready
     }
 
     suspend fun correctTsCategories() {
@@ -83,8 +108,8 @@ internal class IndexManager(
             shizuku.refreshStatus()
         } else {
             withContext(NonCancellable) {
-                shizuku.close()
                 cleanShizukuData()
+                shizuku.close()
             }
         }
     }
@@ -104,23 +129,34 @@ internal class IndexManager(
         shizukuSettingsMutex.withLock {
             val current = shizukuDirectories.value
             val updated = update(current)
-            if (updated != current) preferences.setShizukuDirectories(updated)
+            if (updated != current) {
+                preferences.setShizukuDirectories(updated)
+                withContext(Dispatchers.IO + NonCancellable) { pruneShizukuRelays() }
+            }
         }
 
     suspend fun maintainShizukuCache() = shizukuSettingsMutex.withLock { cleanShizukuData() }
 
     private suspend fun cleanShizukuData() = withContext(Dispatchers.IO) {
+        pruneShizukuRelays()
         if (!shizukuEnabled.value) shizukuIndexMutex.withLock {
             lastShizukuScan = null
             shizuku.markIndexed(null)
             try {
-                dao.clearEntries(SHIZUKU_SOURCE)
+                database.withTransaction {
+                    dao.clearEntries(SHIZUKU_SOURCE)
+                    shizukuScanDao.clear()
+                }
             } catch (_: SQLiteException) {
                 // Disabled rows stay hidden and cleanup is retried when the app resumes.
             }
         }
+    }
+
+    private fun pruneShizukuRelays() {
         try {
-            if (shizukuEnabled.value) relayCache.pruneExpired() else relayCache.clear()
+            val scope = shizuku.currentScope
+            relayCache.prune { scope?.filePath(it) != null }
         } catch (_: IOException) {
             // Retry cache maintenance on the next app resume.
         } catch (_: DirectoryIteratorException) {
@@ -134,9 +170,14 @@ internal class IndexManager(
             if (shizuku.indexedScope.value != whitelist) {
                 try {
                     database.withTransaction {
-                        dao.entriesBySource(SHIZUKU_SOURCE).asSequence()
-                            .filter { whitelist.indexedPath(it.path, it.isDir) == null }
-                            .map { it.path }.chunked(500).forEach { dao.removeEntries(it, SHIZUKU_SOURCE) }
+                        var after = ""
+                        while (true) {
+                            val page = dao.indexedSourcePaths(SHIZUKU_SOURCE, after)
+                            if (page.isEmpty()) break
+                            val excluded = page.filter { whitelist.indexedPath(it.path, it.isDir) == null }.map { it.path }
+                            if (excluded.isNotEmpty()) dao.removeEntries(excluded, SHIZUKU_SOURCE)
+                            after = page.last().path
+                        }
                     }
                     shizuku.markIndexed(whitelist)
                     lastShizukuScan = null
@@ -149,42 +190,43 @@ internal class IndexManager(
             val started = SystemClock.elapsedRealtime()
             if (!force && lastShizukuScan?.let { started - it < 5_000L } == true) return@withLock
             lastShizukuScan = started
-            val snapshots = whitelist.roots.filter(whitelist::shouldWalkRoot).mapNotNull { root ->
-                if (!shizuku.canAccess || shizuku.currentScope != whitelist) return@withLock
-                try {
-                    root to shizuku.scan(root, whitelist)
-                } catch (_: IOException) {
-                    // Keep the previous entries for a temporarily inaccessible directory.
-                    null
-                }
-            }.toMap()
-            if (snapshots.isEmpty() || !shizuku.canAccess || shizuku.currentScope != whitelist) return@withLock
+            val roots = whitelist.roots.filter(whitelist::shouldWalkRoot)
+            if (roots.isEmpty()) return@withLock
+            suspend fun checkScope() {
+                currentCoroutineContext().ensureActive()
+                if (!shizuku.canAccess || shizuku.currentScope != whitelist) throw ShizukuScopeChanged()
+            }
             try {
-                database.withTransaction {
-                    val previous = dao.entriesBySource(SHIZUKU_SOURCE).asSequence()
-                        .filter { whitelist.rootFor(Paths.get(it.path), it.isDir) in snapshots }
-                        .associateByTo(mutableMapOf()) { it.path }
-                    snapshots.values.asSequence().flatten().mapNotNull { file ->
-                        val old = previous.remove(file.path)
-                        if (old?.lastModified == file.lastModified && old.size == file.size && old.isDir == file.isDir) {
-                            null
-                        } else indexedEntry(Paths.get(file.path), file.size, file.lastModified, file.isDir, SHIZUKU_SOURCE)
-                    }.chunked(500).forEach { dao.upsertEntries(it) }
-                    previous.keys.chunked(500).forEach { dao.removeEntries(it, SHIZUKU_SOURCE) }
+                whileShizukuScopeCurrent(shizuku.configurationChanges, whitelist) {
+                    stageShizukuSnapshot(shizukuScanDao, roots, scan = { root, onBatch ->
+                        checkScope()
+                        shizuku.scan(root, whitelist, onBatch)
+                    }) { scanId, coverage ->
+                        database.withTransaction {
+                            checkScope()
+                            mergeShizukuSnapshot(shizukuScanDao, scanId, coverage)
+                            checkScope()
+                        }
+                    }
                 }
+            } catch (_: IOException) {
+                // A truncated scan leaves the last committed index available.
             } catch (_: SQLiteException) {
                 // A failed app directory scan leaves public search available.
             }
         }
     }
 
-    suspend fun setDirectoryIgnored(relative: String, ignored: Boolean) = withContext(Dispatchers.IO) {
-        mutex.withLock {
+    suspend fun setDirectoryIgnored(relative: String, ignored: Boolean) {
+        ignoredSettingsMutex.withLock {
             val paths = ignoredDirectories.value
             val updated = if (ignored) paths + relative else paths - relative
             if (paths != updated) {
                 preferences.setIgnored(updated)
-                syncIndex(rebuild = false)
+                requestBackgroundRefresh(force = true)
+                if (ignored) appScope.launch {
+                    shizukuSettingsMutex.withLock { pruneShizukuRelays() }
+                }
             }
         }
     }
@@ -194,7 +236,7 @@ internal class IndexManager(
             try {
                 correctTsCategories()
                 preparePinyinIndex()
-                val ignored = ignoredDirectories.value.mapTo(HashSet()) { Paths.get(it) }
+                val ignored = ignoredDirectories.value.toIgnoredPaths()
                 for (relative in commonStorageDirectories) {
                     val directory = root.resolve(relative)
                     try {
@@ -218,21 +260,24 @@ internal class IndexManager(
         }
     }
 
-    private suspend fun syncIndex(rebuild: Boolean) {
+    private suspend fun syncIndex(rebuild: Boolean, mediaPaths: Set<String> = emptySet()) {
         val previousState = mutableState.value
         mutableState.value = IndexState.Preparing
         try {
             correctTsCategories()
             val ignored = ignoredDirectories.value
-            val paths = ignored.mapTo(HashSet()) { Paths.get(it) }
+            val paths = ignored.toIgnoredPaths()
             val stamps = if (rebuild) emptyList() else dao.directoryStamps()
             val skipped = if (stamps.none { it.path == root.toString() }) {
                 val filesSkipped = scanFullIndex(paths)
                 preferences.recordPinyinIndex()
+                preferences.metadataCursor = ""
                 filesSkipped
             } else {
                 preparePinyinIndex()
-                scanIncremental(stamps, paths, preferences.appliedIgnoredDirectories, ignored)
+                val skippedDirectories = scanIncremental(stamps, paths, preferences.appliedIgnoredDirectories.toIgnoredPaths())
+                refreshFileMetadata(paths, mediaPaths)
+                skippedDirectories
             }
             val count = dao.countFiles()
             preferences.recordScan(ignored)
@@ -290,15 +335,16 @@ internal class IndexManager(
     private suspend fun scanIncremental(
         stamps: List<DirectoryStampEntity>,
         ignored: Set<Path>,
-        previousRules: Set<String>,
-        currentRules: Set<String>,
+        previousRules: Set<Path>,
     ): Long {
         val stampByPath = stamps.associate { Paths.get(it.path) to it.lastModified }
         val childrenByParent = stampByPath.keys.groupBy { it.parent }
         val forceRescan = commonStorageDirectories.mapTo(HashSet(), root::resolve)
-        (previousRules - currentRules).mapTo(forceRescan) { root.resolve(it).parent }
+        (previousRules - ignored).mapTo(forceRescan) { root.resolve(it).parent }
         database.withTransaction {
-            for (path in currentRules - previousRules) removeDirectory(root.resolve(path))
+            val newRules = (ignored - previousRules).map(root::resolve)
+            for (path in newRules) removeDirectory(path)
+            newRules.map(Path::toString).chunked(500).forEach { dao.removeEntries(it, LOCAL_SOURCE) }
         }
 
         val pending = ArrayDeque<Path>()
@@ -328,6 +374,49 @@ internal class IndexManager(
             }
         }
         return skipped
+    }
+
+    private suspend fun refreshFileMetadata(ignored: Set<Path>, mediaPaths: Set<String>) {
+        var page = dao.localMetadataPage(preferences.metadataCursor)
+        if (page.isEmpty() && preferences.metadataCursor.isNotEmpty()) page = dao.localMetadataPage("")
+
+        val canonicalRoot = root.toRealPath()
+        val storage = StoragePaths(root.toFile())
+        val sdcard = Paths.get("/sdcard")
+        val candidates = page.associateByTo(LinkedHashMap(), IndexedFileMetadata::path)
+        val discovered = mutableListOf<FileEntryEntity>()
+        for (path in mediaPaths) {
+            currentCoroutineContext().ensureActive()
+            val file = File(path)
+            val absolute = file.toPath()
+            if (!absolute.isAbsolute || absolute.normalize() != absolute) continue
+            val relative = if (absolute.startsWith(sdcard)) sdcard.relativize(absolute) else storage.relativeSegments(file)
+            val indexed = relative?.let(root::resolve) ?: continue
+            if (indexed.toString() in candidates) continue
+            val entry = dao.entryByPath(indexed.toString(), LOCAL_SOURCE)
+            if (entry == null) {
+                val checked = scanner.checkLocalFile(root, canonicalRoot, indexed, ignored) as? LocalFileCheck.Present
+                checked?.metadata?.let { discovered.add(indexedEntry(indexed, it.size, it.lastModified, directory = false)) }
+            } else if (!entry.isDir) {
+                candidates[entry.path] = IndexedFileMetadata(entry.path, entry.size, entry.lastModified)
+            }
+        }
+
+        val changes = candidates.values.mapNotNull { old ->
+            currentCoroutineContext().ensureActive()
+            val current = scanner.checkLocalFile(root, canonicalRoot, Paths.get(old.path), ignored)
+            current?.takeUnless { it is LocalFileCheck.Present && it.metadata == old }?.let { old to it }
+        }
+        if (changes.isNotEmpty() || discovered.isNotEmpty()) database.withTransaction {
+            if (discovered.isNotEmpty()) dao.upsertEntries(discovered)
+            for ((old, current) in changes) {
+                when (current) {
+                    LocalFileCheck.Gone -> dao.removeFile(old.path, LOCAL_SOURCE, old.lastModified, old.size)
+                    is LocalFileCheck.Present -> dao.updateLocalMetadata(old.path, current.metadata.size, current.metadata.lastModified)
+                }
+            }
+        }
+        preferences.metadataCursor = page.lastOrNull()?.path.orEmpty()
     }
 
     private suspend fun scanChangedDirectory(directory: Path, ignored: Set<Path>): List<Path> =

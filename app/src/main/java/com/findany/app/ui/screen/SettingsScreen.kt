@@ -73,11 +73,11 @@ import com.findany.app.R
 import com.findany.app.data.indexer.IndexState
 import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.data.shizuku.ShizukuWhitelist
+import com.findany.app.data.repository.resolvePathText
 import com.findany.app.ui.SearchViewModel
 import com.findany.app.ui.theme.InsetIcon
 import com.findany.app.ui.theme.SoftCard
 import com.findany.app.ui.theme.SoftIconButton
-import java.io.File
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
@@ -87,17 +87,13 @@ private const val SHIZUKU_MARKET_URI = "market://details?id=$SHIZUKU_PACKAGE"
 private const val SHIZUKU_DOWNLOAD_URL = "https://shizuku.rikka.app/download/"
 
 @Composable
-internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit, onOpenDirectory: (String) -> Unit) {
+internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit) {
     val state by model.indexState.collectAsStateWithLifecycle()
     val count by model.fileCount.collectAsStateWithLifecycle()
     val lastScan by model.lastScanTime.collectAsStateWithLifecycle()
     val ignored by model.ignoredDirectories.collectAsStateWithLifecycle()
-    val bookmarks by model.bookmarks.collectAsStateWithLifecycle()
     var pickingIgnored by rememberSaveable { mutableStateOf(false) }
-    var pickingBookmark by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val rootName = stringResource(R.string.search_storage_root)
     val formattedScan = remember(lastScan) {
         if (lastScan > 0L) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(lastScan))
         else null
@@ -136,31 +132,6 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit, onOpenDi
                 item {
                     IndexOverview(state, count, formattedScan, model::refreshIndex)
                 }
-                item {
-                    SettingsGroup(
-                        title = stringResource(R.string.settings_bookmarks),
-                        subtitle = stringResource(R.string.settings_bookmarks_desc),
-                    ) {
-                        SettingsRow(
-                            stringResource(R.string.search_add_bookmark), icon = Icons.Default.Add,
-                            onClick = { pickingBookmark = true },
-                        )
-                        for (bookmark in bookmarks) {
-                            SettingsDivider()
-                            SettingsRow(
-                                bookmark.name,
-                                detail = model.relativePath(bookmark.path),
-                                onClick = { onOpenDirectory(bookmark.path) },
-                            ) {
-                                SettingsRemoveButton(stringResource(R.string.settings_remove_bookmark, bookmark.name)) {
-                                    model.setBookmark(File(bookmark.path), saved = false, fallbackName = rootName) {
-                                        Toast.makeText(context, R.string.search_bookmark_failed, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 item { ShizukuSettings(model) }
                 item {
                     SettingsGroup(
@@ -184,25 +155,13 @@ internal fun SettingsScreen(model: SearchViewModel, onBack: () -> Unit, onOpenDi
             }
         }
     }
-    if (pickingBookmark) {
-        DirectoryPickerSheet(
-            title = stringResource(R.string.search_add_bookmark),
-            model = model,
-            allowRoot = true,
-            onDismiss = { pickingBookmark = false },
-            onConfirm = { dir ->
-                model.addDirectory(dir.path, bookmark = true, fallbackName = rootName)
-            },
-        )
-    }
     if (pickingIgnored) {
         DirectoryPickerSheet(
             title = stringResource(R.string.settings_add_ignored),
             model = model,
-            allowRoot = false,
             onDismiss = { pickingIgnored = false },
             onConfirm = { dir ->
-                model.addDirectory(dir.path, bookmark = false, fallbackName = rootName)
+                model.addIgnoredDirectory(dir)
             },
         )
     }
@@ -415,8 +374,8 @@ private fun ShizukuSettings(model: SearchViewModel) {
 @Composable
 private fun ShizukuCustomRootDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
-    val path = input.trim()
-    val valid = ShizukuWhitelist.isValidCustomRoot(path)
+    val path = resolvePathText(input, allowTrim = true) { it.takeIf(ShizukuWhitelist::isValidCustomRoot) }
+    val valid = path != null
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.large,
@@ -429,11 +388,11 @@ private fun ShizukuCustomRootDialog(onDismiss: () -> Unit, onAdd: (String) -> Un
                 onValueChange = { input = it },
                 label = { Text(stringResource(R.string.shizuku_custom_root_label)) },
                 supportingText = {
-                    val message = if (path.isNotEmpty() && !valid) R.string.shizuku_custom_root_invalid
+                    val message = if (input.isNotEmpty() && !valid) R.string.shizuku_custom_root_invalid
                     else R.string.shizuku_custom_root_example
                     Text(stringResource(message))
                 },
-                isError = path.isNotEmpty() && !valid,
+                isError = input.isNotEmpty() && !valid,
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 colors = TextFieldDefaults.colors(
@@ -447,7 +406,7 @@ private fun ShizukuCustomRootDialog(onDismiss: () -> Unit, onAdd: (String) -> Un
             )
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(path) }, enabled = valid) {
+            TextButton(onClick = { path?.let(onAdd) }, enabled = valid) {
                 Text(stringResource(R.string.shizuku_custom_root_add))
             }
         },

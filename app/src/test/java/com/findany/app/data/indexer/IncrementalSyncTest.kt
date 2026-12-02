@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -79,5 +80,29 @@ class IncrementalSyncTest {
         assertTrue(quick.any { it.path == allowed.toString() })
         assertFalse(quick.any { it.path == hidden.parent.toString() })
         assertTrue(scanner.scanCommonDirectory(root, "Download/Private", ignored).toList().isEmpty())
+    }
+
+    @Test
+    fun rechecksAnInPlaceEditWithAnUnchangedDirectoryStamp() {
+        val root = temporaryFolder.root.toPath()
+        val directory = Files.createDirectory(root.resolve("Projects"))
+        val file = directory.resolve("notes.txt")
+        file.toFile().writeText("first")
+        val canonicalRoot = root.toRealPath()
+        val scanner = StorageScanner()
+        val stamp = readDirectoryStamp(directory)!!
+        val before = scanner.checkLocalFile(root, canonicalRoot, file, emptySet()) as LocalFileCheck.Present
+
+        file.toFile().writeText("changed content")
+        Files.setLastModifiedTime(file, FileTime.fromMillis(12_000L))
+        Files.setLastModifiedTime(directory, FileTime.fromMillis(stamp))
+        assertFalse(needsDirectoryScan(stamp, readDirectoryStamp(directory)!!, false))
+        val after = scanner.checkLocalFile(root, canonicalRoot, file, emptySet()) as LocalFileCheck.Present
+        assertEquals(15L, after.metadata.size)
+        assertEquals(12_000L, after.metadata.lastModified)
+        assertNotEquals(before.metadata, after.metadata)
+        assertNull(scanner.checkLocalFile(root, canonicalRoot, file, setOf(Path.of("Projects"))))
+        Files.delete(file)
+        assertEquals(LocalFileCheck.Gone, scanner.checkLocalFile(root, canonicalRoot, file, emptySet()))
     }
 }

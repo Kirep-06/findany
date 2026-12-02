@@ -1,32 +1,54 @@
 package com.findany.app.ui.screen
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.media.ThumbnailUtils
-import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
+import android.system.Os
+import android.system.OsConstants.SEEK_SET
+import android.util.DisplayMetrics
 import android.util.LruCache
 import android.util.Size
+import android.util.TypedValue
 import androidx.core.graphics.createBitmap
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.provider.SafeUriHelper
+import com.findany.app.provider.localDocumentIdentity
+import com.findany.app.provider.openLocalDocument
+import java.io.Closeable
 import java.io.File
+import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlPullParser
 
 private const val THUMBNAIL_SIZE = 96
 private const val MAX_DECODE_EDGE = THUMBNAIL_SIZE * 8
 private const val CACHE_BYTES = 8 * 1024 * 1024
+private const val MAX_APK_BYTES = 512L * 1024 * 1024
+private const val MAX_ICON_FILE_BYTES = 1024L * 1024
+
+internal suspend fun <Source : Closeable, Image> decodeThumbnailSource(
+    open: () -> Source,
+    bounds: (Source) -> Pair<Int, Int>,
+    decode: (Source, Int) -> Image?,
+): Image? = open().use { source ->
+    val (width, height) = bounds(source)
+    if (width <= 0 || height <= 0) return null
+    coroutineContext.ensureActive()
+    decode(source, LocalThumbnailLoader.sampleSize(width, height))
+}
 
 internal object LocalThumbnailLoader {
     private val cache by lazy {
@@ -54,7 +76,7 @@ internal object LocalThumbnailLoader {
         val longEdge = maxOf(width, height)
         var sample = 1
         // Cover the crop when possible, while bounding the allocation for very wide or tall images.
-        while (shortEdge / sample / 2 >= THUMBNAIL_SIZE || longEdge / sample > MAX_DECODE_EDGE) {
+        while (shortEdge / sample / 2 >= THUMBNAIL_SIZE || (longEdge - 1) / sample >= MAX_DECODE_EDGE) {
             sample *= 2
         }
         return sample
@@ -70,7 +92,7 @@ internal object LocalThumbnailLoader {
                 val file = paths.resolveFile(File(entry.path)) ?: return@withContext null
                 ensureActive()
                 val bitmap = when {
-                    entry.extension == "apk" -> decodeApkIcon(context, entry.path)
+                    entry.extension == "apk" -> decodeApkIcon(context, file)
                     entry.category == FileCategory.IMAGE.code -> decodeImage(file)
                     else -> decodeVideo(file)
                 }
@@ -85,17 +107,28 @@ internal object LocalThumbnailLoader {
         }
     }
 
-    private fun decodeApkIcon(context: Context, path: String): Bitmap? {
+    private fun decodeApkIcon(context: Context, file: File): Bitmap? = openLocalDocument(file).use { descriptor ->
+        val identity = localDocumentIdentity(descriptor, file)
+        if (identity.size !in 1..MAX_APK_BYTES) return null
         val packageManager = context.packageManager
-        val appInfo = packageManager.getPackageArchiveInfo(path, 0)?.applicationInfo ?: return null
-        if (appInfo.icon == 0) return null
-        appInfo.sourceDir = path
-        appInfo.publicSourceDir = path
-        val icon = appInfo.loadIcon(packageManager)
-        if (Build.VERSION.SDK_INT >= 30 && packageManager.isDefaultApplicationIcon(icon)) return null
-
+        val icon = ZipFile(file).use { archive ->
+            if ((archive.getEntry("AndroidManifest.xml")?.size ?: -1L) !in 1..MAX_ICON_FILE_BYTES ||
+                (archive.getEntry("resources.arsc")?.size ?: -1L) !in 1..(16 * MAX_ICON_FILE_BYTES)
+            ) return null
+            if (localDocumentIdentity(descriptor, file) != identity) return null
+            val appInfo = packageManager.getPackageArchiveInfo(file.path, 0)?.applicationInfo ?: return null
+            if (appInfo.icon == 0) return null
+            appInfo.sourceDir = file.path
+            appInfo.publicSourceDir = file.path
+            val resources = packageManager.getResourcesForApplication(appInfo)
+            if (!apkIconFits(resources, archive, appInfo.icon) || localDocumentIdentity(descriptor, file) != identity) {
+                return null
+            }
+            resources.getDrawable(appInfo.icon, null)
+        }
         val width = icon.intrinsicWidth
         val height = icon.intrinsicHeight
+        if (maxOf(width, height) > MAX_DECODE_EDGE || localDocumentIdentity(descriptor, file) != identity) return null
         val scale = THUMBNAIL_SIZE.toFloat() / maxOf(width, height, 1)
         val targetWidth = if (width > 0 && height > 0) (width * scale).toInt().coerceAtLeast(1) else THUMBNAIL_SIZE
         val targetHeight = if (width > 0 && height > 0) (height * scale).toInt().coerceAtLeast(1) else THUMBNAIL_SIZE
@@ -104,17 +137,74 @@ internal object LocalThumbnailLoader {
         val bitmap = createBitmap(THUMBNAIL_SIZE, THUMBNAIL_SIZE, Bitmap.Config.ARGB_8888)
         icon.setBounds(left, top, left + targetWidth, top + targetHeight)
         icon.draw(Canvas(bitmap))
-        return bitmap
+        bitmap
+    }
+
+    private fun apkIconFits(resources: Resources, archive: ZipFile, icon: Int): Boolean {
+        var remainingElements = 128
+        var remainingPixels = MAX_DECODE_EDGE.toLong() * MAX_DECODE_EDGE * 2
+        val active = HashSet<Int>()
+        fun check(id: Int): Boolean {
+            if (id ushr 24 == 1) return true // Framework resources are installed by the OS.
+            if (--remainingElements < 0 || active.size >= 8 || !active.add(id)) return false
+            try {
+                val value = TypedValue()
+                resources.getValue(id, value, true)
+                if (value.type == TypedValue.TYPE_DIMENSION) {
+                    return kotlin.math.abs(value.getDimension(resources.displayMetrics)) <= MAX_DECODE_EDGE
+                }
+                val path = value.string?.toString() ?: return value.type != TypedValue.TYPE_ATTRIBUTE
+                if ((archive.getEntry(path)?.size ?: -1L) !in 1..MAX_ICON_FILE_BYTES) return false
+                if (path.endsWith(".xml")) {
+                    resources.getXml(id).use { parser ->
+                        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                            if (parser.eventType != XmlPullParser.START_TAG) continue
+                            if (--remainingElements < 0 || parser.depth > 16) return false
+                            for (attribute in 0 until parser.attributeCount) {
+                                val reference = parser.getAttributeResourceValue(attribute, 0)
+                                if (reference != 0 && !check(reference)) return false
+                            }
+                        }
+                    }
+                    return true
+                }
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resources.openRawResource(id).use { BitmapFactory.decodeStream(it, null, options) }
+                val density = if (value.density == TypedValue.DENSITY_DEFAULT) DisplayMetrics.DENSITY_DEFAULT else value.density
+                val scale = if (density == TypedValue.DENSITY_NONE) 1.0
+                else maxOf(1.0, resources.displayMetrics.densityDpi.toDouble() / density)
+                val width = kotlin.math.ceil(options.outWidth * scale).toLong()
+                val height = kotlin.math.ceil(options.outHeight * scale).toLong()
+                if (width !in 1..MAX_DECODE_EDGE.toLong() || height !in 1..MAX_DECODE_EDGE.toLong()) return false
+                remainingPixels -= width * height
+                return remainingPixels >= 0
+            } finally {
+                active.remove(id)
+            }
+        }
+        return check(icon)
     }
 
     private suspend fun decodeImage(file: File): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, options)
-        if (options.outWidth <= 0 || options.outHeight <= 0) return null
-        coroutineContext.ensureActive()
-        options.inSampleSize = sampleSize(options.outWidth, options.outHeight)
-        options.inJustDecodeBounds = false
-        val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return null
+        val bitmap = decodeThumbnailSource(
+            open = { openLocalDocument(file) },
+            bounds = { descriptor ->
+                localDocumentIdentity(descriptor, file)
+                BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor, null, options)
+                options.outWidth to options.outHeight
+            },
+            decode = { descriptor, sample ->
+                Os.lseek(descriptor.fileDescriptor, 0L, SEEK_SET)
+                options.inSampleSize = sample
+                options.inJustDecodeBounds = false
+                BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor, null, options)
+            },
+        ) ?: return null
+        if (maxOf(bitmap.width, bitmap.height) > MAX_DECODE_EDGE) {
+            bitmap.recycle()
+            return null
+        }
         if (bitmap.width == THUMBNAIL_SIZE && bitmap.height == THUMBNAIL_SIZE) return bitmap
         return try {
             coroutineContext.ensureActive()

@@ -11,18 +11,20 @@ import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.IndexManager
-import com.findany.app.data.indexer.isIgnoredDirectory
+import com.findany.app.data.indexer.toIgnoredPaths
 import com.findany.app.data.repository.FileSearchRepository
 import com.findany.app.data.search.SearchOptions
 import com.findany.app.data.search.SearchQueryParser
 import com.findany.app.data.search.SearchSort
 import com.findany.app.data.search.SearchSource
+import com.findany.app.data.shizuku.RelayQuotaException
+import com.findany.app.data.shizuku.ShizukuRelayCache
 import com.findany.app.data.shizuku.ShizukuStatus
 import com.findany.app.provider.PickerMimeFilter
+import com.findany.app.provider.PickerPolicy
 import java.io.File
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
-import java.nio.file.Paths
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -92,6 +95,7 @@ internal class SearchViewModel(
     }
 
     val query = savedState.getStateFlow("query", "")
+    private val navigationPath = savedState.getStateFlow<String?>("navigationPath", null)
     val filter = savedState.getStateFlow(
         "filter",
         if (pickerMime == null) SearchFilter.All else SearchFilter.RequestedType,
@@ -117,38 +121,60 @@ internal class SearchViewModel(
         if (available) source else SearchSource.All
     }.stateIn(viewModelScope, Sharing, SearchSource.All)
     val fileCount = repository.fileCount.stateIn(viewModelScope, Sharing, 0L)
-    val bookmarks = repository.bookmarks.stateIn(viewModelScope, Sharing, emptyList())
 
-    val results = filter.flatMapLatest { selected ->
-        val mime = pickerMime.takeIf { selected == SearchFilter.RequestedType }
-        val extensions = repository.indexChanges.map {
-            if (mime == null) null else {
-                storageOperation {
-                    val indexed = repository.indexedExtensions()
-                    withContext(Dispatchers.Default) {
-                        // A slash cannot appear in a filename extension.
-                        val matches = indexed.filter { mime.matches(it) }
-                        if (matches.isEmpty()) "" else matches.joinToString("/", prefix = "/", postfix = "/")
-                    }
-                }
-            }
+    private val extensions = repository.indexChanges.map {
+        if (pickerMime == null) null else storageOperation {
+            val indexed = repository.indexedExtensions()
+            withContext(Dispatchers.Default) { pickerMime.indexedExtensionQuery(indexed) }
         }
-        combine(query, timeFilter, sourceFilter, sortOrder, extensions) { input, time, source, sort, allowed ->
-            Triple(input, SearchFilters(selected, time, source, sort), allowed)
-        }.flatMapLatest { (input, filters, allowed) ->
+    }
+
+    val results = combine(query, filter, timeFilter, sourceFilter, sortOrder) { input, type, time, source, sort ->
+        input to SearchFilters(type, time, source, sort)
+    }.combine(extensions) { (input, filters), allowed ->
+        Triple(input, filters, allowed)
+    }.combine(navigationPath) { request, exact -> request to exact }
+        .combine(ignoredDirectories) { search, _ -> search }
+        .flatMapLatest { (request, exact) ->
+            val (input, filters, allowed) = request
             flow {
                 if (input.isNotBlank()) delay(60)
-                emit(search(input, filters, mime, allowed))
+                emit(search(input, filters, pickerMime, allowed, allowTrim = input != exact))
             }
         }
-    }.stateIn(viewModelScope, Sharing, null)
+        .combine(ignoredDirectories) { result, rules ->
+            val ignored = rules.toIgnoredPaths()
+            val directory = result.directory
+            if (directory != null && repository.isIgnoredDirectory(directory, ignored)) {
+                result.copy(directory = null, entries = emptyList(), focusedPath = null, error = R.string.path_unavailable)
+            } else {
+                val visible = result.entries.filterNot { repository.isIgnored(it, ignored) }
+                val focusedPath = result.focusedPath?.takeIf { path -> visible.any { it.path == path } }
+                result.copy(entries = visible, focusedPath = focusedPath)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
 
     private val selectedFiles = MutableStateFlow<List<FileEntryEntity>>(emptyList())
     val selection = selectedFiles.asStateFlow()
     private var refreshJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            ignoredDirectories.collect { rules ->
+                val ignored = rules.toIgnoredPaths()
+                selectedFiles.update { entries -> entries.filterNot { repository.isIgnored(it, ignored) } }
+            }
+        }
+    }
+
     fun setQuery(input: String) {
+        savedState["navigationPath"] = null
         savedState["query"] = input
+    }
+
+    fun navigateTo(path: String) {
+        savedState["navigationPath"] = path
+        savedState["query"] = path
     }
 
     fun setFilter(selected: SearchFilter) {
@@ -169,11 +195,10 @@ internal class SearchViewModel(
 
     fun relativePath(path: String): String = repository.relativePath(path)
 
-    fun toggleFile(entry: FileEntryEntity) {
-        val selected = selectedFiles.value
-        selectedFiles.value = if (selected.any { it.path == entry.path }) {
-            selected.filterNot { it.path == entry.path }
-        } else selected + entry
+    fun toggleFile(entry: FileEntryEntity): Boolean {
+        if (repository.isCurrentlyIgnored(entry)) return true
+        selectedFiles.value = PickerPolicy.toggleSelection(selectedFiles.value, entry) ?: return false
+        return true
     }
 
     fun removeSelections(paths: Set<String>) {
@@ -185,25 +210,12 @@ internal class SearchViewModel(
         refreshJob = viewModelScope.launch { indexManager.refresh() }
     }
 
-    fun setBookmark(directory: File, saved: Boolean, fallbackName: String, onError: () -> Unit) {
-        viewModelScope.launch {
-            val updated = storageOperation {
-                repository.setBookmark(directory, directory.name.ifEmpty { fallbackName }, saved)
-            }
-            if (updated == null) onError()
-        }
-    }
-
-    suspend fun addDirectory(input: String, bookmark: Boolean, fallbackName: String): Boolean =
+    suspend fun addIgnoredDirectory(selection: File): Boolean =
         storageOperation {
-            val directory = repository.resolveDirectory(input.trim()) ?: return@storageOperation false
+            val directory = repository.resolveSelectedDirectory(selection) ?: return@storageOperation false
             val relative = relativePath(directory.path).trimStart('/')
-            if (bookmark) {
-                repository.setBookmark(directory, directory.name.takeIf { relative.isNotEmpty() } ?: fallbackName, true)
-            } else {
-                if (relative.isEmpty() || isIgnoredDirectory(Paths.get(relative))) return@storageOperation false
-                viewModelScope.launch { indexManager.setDirectoryIgnored(relative, true) }
-            }
+            if (relative.isEmpty()) return@storageOperation false
+            indexManager.setDirectoryIgnored(relative, true)
             true
         } ?: false
 
@@ -236,17 +248,19 @@ internal class SearchViewModel(
 
     fun refreshShizukuStatus() = indexManager.refreshShizukuStatus()
 
-    suspend fun listSubdirectories(path: String): Pair<File, List<File>>? =
-        storageOperation { repository.listSubdirectories(path) }
+    suspend fun listSubdirectories(selection: File?): Pair<File, List<File>>? =
+        storageOperation { repository.listSubdirectories(selection) }
 
-    suspend fun uriForAction(context: Context, entry: FileEntryEntity): Uri? =
-        storageOperation { repository.uriForAction(context, entry) }
+    suspend fun uriForAction(context: Context, entry: FileEntryEntity, batch: ShizukuRelayCache.Batch? = null): Uri? =
+        storageOperation { repository.uriForAction(context, entry, batch) }
+            ?.takeUnless { repository.isCurrentlyIgnored(entry) }
 
     private suspend fun search(
         input: String,
         filters: SearchFilters,
         mime: PickerMimeFilter?,
         allowed: String?,
+        allowTrim: Boolean,
     ): SearchResults {
         val started = TimeSource.Monotonic.markNow()
         val options = SearchOptions(
@@ -257,8 +271,8 @@ internal class SearchViewModel(
         )
         val result = storageOperation {
             indexManager.correctTsCategories()
-            if (input.startsWith('/')) {
-                val path = repository.searchPath(input, options, mime?.let { filter -> { filter.matches(it) } })
+            if (input.startsWith('/') || (allowTrim && input.firstOrNull { !it.isWhitespace() } == '/')) {
+                val path = repository.searchPath(input, options, mime?.let { filter -> { filter.matches(it) } }, allowTrim)
                 if (path == null) SearchResults(input, filters, error = R.string.path_unavailable)
                 else SearchResults(
                     input, filters, path.entries, directory = path.directory,
@@ -274,6 +288,8 @@ internal class SearchViewModel(
 
     private suspend fun <T> storageOperation(block: suspend () -> T): T? = try {
         block()
+    } catch (error: RelayQuotaException) {
+        throw error
     } catch (_: IOException) {
         null
     } catch (_: DirectoryIteratorException) {

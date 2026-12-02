@@ -274,6 +274,73 @@ class FileSearchSqlTest {
         assertEquals(listOf(local), search("file.pdf", includeShizuku = true))
     }
 
+    @Test
+    fun documentPageUsesBothCursorFieldsAndFiltersBeforeApplyingTheLimit() {
+        database.createStatement().use {
+            it.executeUpdate(
+                """
+                INSERT INTO file_entries (path, nameLower, lastModified, isDir, extension, sourceType, size) VALUES
+                    ('/a.pdf', 'a.pdf', 70, 0, 'pdf', $LOCAL_SOURCE, 12),
+                    ('/b.pdf', 'b.pdf', 70, 0, 'pdf', $SHIZUKU_SOURCE, 12),
+                    ('/c.pdf', 'c.pdf', 70, 0, 'pdf', $LOCAL_SOURCE, 0),
+                    ('/d.txt', 'd.txt', 80, 0, 'txt', $LOCAL_SOURCE, 12),
+                    ('/e.pdf', 'e.pdf', 80, 1, 'pdf', $LOCAL_SOURCE, 12),
+                    ('/f.pdf', 'f.pdf', 71, 0, 'pdf', $LOCAL_SOURCE, 12),
+                    ('/g.pdf', 'g.pdf', 69, 0, 'pdf', $LOCAL_SOURCE, 12)
+                """.trimIndent(),
+            )
+        }
+        fun page(after: DocumentPageKey?): List<String> {
+            val names = Regex(":(\\w+)")
+            val args = mapOf(
+                "first" to ".", "extensions" to "/pdf/", "includeShizuku" to 0, "pageSize" to 2,
+                "afterModified" to after?.lastModified, "afterPath" to after?.path,
+            )
+            return database.prepareStatement(names.replace(DOCUMENT_SEARCH_PAGE, "?")).use { statement ->
+                names.findAll(DOCUMENT_SEARCH_PAGE).forEachIndexed { index, match ->
+                    statement.setObject(index + 1, args[match.groupValues[1]])
+                }
+                statement.executeQuery().use { rows ->
+                    buildList { while (rows.next()) add(rows.getString("path")) }
+                }
+            }
+        }
+        assertEquals(listOf("/f.pdf", "/a.pdf"), page(null))
+        assertEquals(listOf("/c.pdf", "/g.pdf"), page(DocumentPageKey(70, "/a.pdf")))
+    }
+
+    @Test
+    fun updatesOnlyLocalFileMetadataWithoutReplacingTheIndexedName() {
+        val local = "/Download/100%_ok.txt"
+        val directory = "/Download/简历目录.pdf"
+        val shizuku = "/Android/data/example/files/chat.pdf"
+        database.createStatement().use {
+            it.executeUpdate(
+                "INSERT INTO file_entries (path, nameLower, isDir, sourceType) VALUES ('$shizuku', 'chat.pdf', 0, $SHIZUKU_SOURCE)",
+            )
+        }
+        val query = UPDATE_LOCAL_FILE_METADATA.replace(Regex(":\\w+"), "?")
+        database.prepareStatement(query).use {
+            it.setLong(1, 42)
+            it.setLong(2, 567)
+            it.setString(3, local)
+            assertEquals(1, it.executeUpdate())
+            it.setString(3, directory)
+            assertEquals(0, it.executeUpdate())
+            it.setString(3, shizuku)
+            assertEquals(0, it.executeUpdate())
+        }
+        database.prepareStatement("SELECT nameLower, size, lastModified FROM file_entries WHERE path = ?").use {
+            it.setString(1, local)
+            it.executeQuery().use { row ->
+                row.next()
+                assertEquals("100%_ok.txt", row.getString("nameLower"))
+                assertEquals(42L, row.getLong("size"))
+                assertEquals(567L, row.getLong("lastModified"))
+            }
+        }
+    }
+
     private fun search(
         input: String,
         category: Int? = null,

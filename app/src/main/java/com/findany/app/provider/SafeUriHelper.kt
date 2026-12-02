@@ -40,9 +40,11 @@ internal class SafeUriHelper(root: File) {
     suspend fun uriForEntry(
         context: Context,
         entry: FileEntryEntity,
+        allowLocal: (File) -> Boolean = { true },
         relay: suspend (FileEntryEntity) -> File?,
     ): Uri? {
         val safeFile = resolveActionFile(entry, relay) ?: return null
+        if (entry.sourceType == LOCAL_SOURCE && !allowLocal(safeFile)) return null
         return try {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", safeFile)
         } catch (_: IllegalArgumentException) {

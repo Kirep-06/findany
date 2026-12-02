@@ -10,11 +10,7 @@ import com.findany.app.data.search.SearchOptions
 import com.findany.app.data.search.SearchSort
 import kotlinx.coroutines.flow.Flow
 
-private const val FILE_NAME_SEARCH_CONDITIONS = """
-    SELECT * FROM file_entries
-    WHERE isDir = 0
-      AND (sourceType = $LOCAL_SOURCE OR (:includeShizuku AND sourceType = $SHIZUKU_SOURCE))
-      AND (:sourceFilter IS NULL OR sourceType = :sourceFilter)
+private const val MATCH_FILE_NAME = """
       AND (:first IS NULL OR instr(nameLower, :first) > 0
           OR instr(pinyinFull, :first) > 0 OR instr(pinyinInitials, :first) > 0)
       AND (:second IS NULL OR instr(nameLower, :second) > 0
@@ -25,6 +21,17 @@ private const val FILE_NAME_SEARCH_CONDITIONS = """
           OR instr(pinyinFull, :fourth) > 0 OR instr(pinyinInitials, :fourth) > 0)
       AND (:fifth IS NULL OR instr(nameLower, :fifth) > 0
           OR instr(pinyinFull, :fifth) > 0 OR instr(pinyinInitials, :fifth) > 0)
+"""
+
+private const val SEARCHABLE_FILES = """
+    SELECT * FROM file_entries
+    WHERE isDir = 0
+      AND (sourceType = $LOCAL_SOURCE OR (:includeShizuku AND sourceType = $SHIZUKU_SOURCE))
+"""
+
+private const val FILE_NAME_SEARCH_CONDITIONS = SEARCHABLE_FILES + """
+      AND (:sourceFilter IS NULL OR sourceType = :sourceFilter)
+""" + MATCH_FILE_NAME + """
       AND (:excludeFirst IS NULL OR NOT (instr(nameLower, :excludeFirst) > 0
           OR instr(pinyinFull, :excludeFirst) > 0 OR instr(pinyinInitials, :excludeFirst) > 0))
       AND (:excludeSecond IS NULL OR NOT (instr(nameLower, :excludeSecond) > 0
@@ -43,6 +50,19 @@ internal const val FILE_NAME_SEARCH = FILE_NAME_SEARCH_CONDITIONS + " ORDER BY l
 internal const val FILE_SIZE_SEARCH = FILE_NAME_SEARCH_CONDITIONS + " ORDER BY size DESC, path ASC LIMIT 200"
 internal const val FILE_AZ_SEARCH = FILE_NAME_SEARCH_CONDITIONS + " ORDER BY nameLower ASC, path ASC LIMIT 200"
 
+internal const val DOCUMENT_SEARCH_PAGE = SEARCHABLE_FILES + MATCH_FILE_NAME + """
+      AND (:extensions IS NULL OR instr(:extensions, '/' || extension || '/') > 0)
+      AND lastModified <= coalesce(:afterModified, 9223372036854775807)
+      AND (:afterPath IS NULL OR lastModified < :afterModified OR path > :afterPath)
+    ORDER BY lastModified DESC, path ASC
+    LIMIT :pageSize
+"""
+
+internal const val UPDATE_LOCAL_FILE_METADATA = """
+    UPDATE file_entries SET size = :size, lastModified = :modified
+    WHERE path = :path AND sourceType = $LOCAL_SOURCE AND isDir = 0
+"""
+
 internal const val REMOVE_DIRECTORY_ENTRIES =
     "DELETE FROM file_entries WHERE sourceType = $LOCAL_SOURCE AND " +
         "((path = :path AND isDir = 1) OR (path >= :prefix AND path < :end))"
@@ -50,6 +70,10 @@ internal const val REMOVE_DIRECTORY_ENTRIES =
 internal const val REMOVE_SOURCE_ENTRIES = "DELETE FROM file_entries WHERE sourceType = :source"
 internal const val REMOVE_SOURCE_PATHS = "DELETE FROM file_entries WHERE sourceType = :source AND path IN (:paths)"
 internal const val CORRECT_TS_CATEGORIES = "UPDATE file_entries SET category = 0 WHERE extension = 'ts' AND category = 3"
+
+data class IndexedPath(val path: String, val isDir: Boolean)
+data class IndexedFileMetadata(val path: String, val size: Long, val lastModified: Long)
+internal data class DocumentPageKey(val lastModified: Long, val path: String)
 
 @Dao
 abstract class FileDao {
@@ -77,8 +101,24 @@ abstract class FileDao {
     @Query("SELECT * FROM file_entries WHERE path = :path AND sourceType = :source")
     abstract suspend fun entryByPath(path: String, source: Int): FileEntryEntity?
 
-    @Query("SELECT * FROM file_entries WHERE sourceType = :source")
-    abstract suspend fun entriesBySource(source: Int): List<FileEntryEntity>
+    @Query("SELECT path, isDir FROM file_entries WHERE sourceType = :source AND path > :after ORDER BY path LIMIT 500")
+    abstract suspend fun indexedSourcePaths(source: Int, after: String): List<IndexedPath>
+
+    @Query("""
+        SELECT path, size, lastModified FROM file_entries
+        WHERE sourceType = $LOCAL_SOURCE AND isDir = 0 AND path > :after
+        ORDER BY path LIMIT 256
+    """)
+    abstract suspend fun localMetadataPage(after: String): List<IndexedFileMetadata>
+
+    @Query(UPDATE_LOCAL_FILE_METADATA)
+    abstract suspend fun updateLocalMetadata(path: String, size: Long, modified: Long)
+
+    @Query(DOCUMENT_SEARCH_PAGE)
+    abstract suspend fun documentPage(
+        first: String?, second: String?, third: String?, fourth: String?, fifth: String?,
+        extensions: String?, includeShizuku: Boolean, afterModified: Long?, afterPath: String?, pageSize: Int,
+    ): List<FileEntryEntity>
 
     @Query("""
         SELECT * FROM file_entries
@@ -122,15 +162,6 @@ abstract class FileDao {
           AND isDir = 0 AND lastModified = :modified AND size = :size
     """)
     abstract suspend fun removeFile(path: String, source: Int, modified: Long, size: Long)
-
-    @Query("SELECT * FROM bookmarks ORDER BY name COLLATE NOCASE, path")
-    abstract fun observeBookmarks(): Flow<List<BookmarkEntity>>
-
-    @Upsert
-    abstract suspend fun saveBookmark(bookmark: BookmarkEntity)
-
-    @Query("DELETE FROM bookmarks WHERE path = :path")
-    abstract suspend fun removeBookmark(path: String)
 
     internal suspend fun searchFileNames(
         parsed: ParsedSearchQuery,

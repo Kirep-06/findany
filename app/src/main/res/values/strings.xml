@@ -35,6 +35,10 @@
     <string name="picker_single">Single selection</string>
     <string name="picker_multiple">Multiple selection</string>
     <string name="picker_cancel">Cancel selection</string>
+    <string name="picker_selection_limit">You can select up to %1$d files.</string>
+    <string name="picker_payload_limit">This selection is too large to send. Select fewer files or files with shorter paths.</string>
+    <string name="picker_mime_mismatch">Some files do not match the types requested by the calling app.</string>
+    <string name="picker_delivery_failed">Could not send the selected files.</string>
     <plurals name="picker_confirm">
         <item quantity="one">Confirm (%1$d selected)</item>
         <item quantity="other">Confirm (%1$d selected)</item>
@@ -43,9 +47,6 @@
     <string name="search_paste">Paste path</string>
     <string name="search_clear">Clear search</string>
     <string name="search_paste_invalid">Clipboard has no storage path.</string>
-    <string name="search_add_bookmark">Add bookmark</string>
-    <string name="search_remove_bookmark">Remove bookmark</string>
-    <string name="search_bookmark_failed">Unable to update the bookmark.</string>
     <string name="directory_picker_empty">No subfolders in this directory</string>
     <string name="directory_picker_select_subfolder">Open a subfolder to ignore. Internal storage root cannot be ignored.</string>
     <string name="directory_picker_confirm">Select this folder</string>
@@ -84,13 +85,10 @@
     <string name="settings_last_scan">Last scan</string>
     <string name="settings_never_scanned">No completed scan</string>
     <string name="settings_rebuild">Refresh index now</string>
-    <string name="settings_bookmarks">Bookmarked folders</string>
-    <string name="settings_bookmarks_desc">Save frequently used folders and tap a bookmark to browse it.</string>
     <string name="settings_ignored">Ignored folders</string>
     <string name="settings_ignored_desc">Ignored folders and their subfolders are skipped during indexing and excluded from search results.</string>
     <string name="settings_add_ignored">Add ignored folder</string>
     <string name="settings_remove_ignored">Stop ignoring %1$s</string>
-    <string name="settings_remove_bookmark">Remove bookmark %1$s</string>
     <string name="settings_invalid_directory">This folder cannot be added.</string>
     <string name="settings_shizuku">App-specific directories (Android/data)</string>
     <string name="settings_shizuku_toggle">Index app-specific directories (requires Shizuku)</string>
@@ -116,7 +114,10 @@
     <string name="shizuku_install_guide">Install Shizuku 13 or later to search files in app-specific directories.</string>
     <string name="shizuku_start_guide">Open Shizuku 13 or later and follow its instructions to start the service.</string>
     <string name="shizuku_permission_guide">Turn on app directory indexing and grant FindAny access. You can also grant access in Shizuku.</string>
-    <string name="shizuku_offline_guide">FindAny reads selected app directories locally and keeps temporary copies for up to 24 hours.</string>
+    <string name="shizuku_offline_guide">FindAny reads selected app directories locally. Temporary copies can be accessed for up to 24 hours. Expired copies are removed when FindAny starts or runs cache maintenance.</string>
+    <string name="shizuku_relay_file_limit">A file exceeds the 128 MiB limit for temporary copies.</string>
+    <string name="shizuku_relay_batch_limit">Temporary copies for this selection exceed the 256 MiB batch limit.</string>
+    <string name="shizuku_relay_cache_full">There is not enough space left for temporary copies.</string>
     <string name="shizuku_grant">Grant access</string>
     <string name="shizuku_open_store">App store</string>
     <string name="shizuku_open_website">Official download</string>

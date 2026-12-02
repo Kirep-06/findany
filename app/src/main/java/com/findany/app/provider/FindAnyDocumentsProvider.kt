@@ -14,25 +14,52 @@ import android.provider.DocumentsProvider
 import androidx.annotation.StringRes
 import com.findany.app.FindAnyApp
 import com.findany.app.R
+import com.findany.app.data.db.DocumentPageKey
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.data.indexer.fileExtension
+import com.findany.app.data.indexer.toIgnoredPaths
+import com.findany.app.data.search.searchWords
+import com.findany.app.data.shizuku.ShizukuWhitelist
 import com.findany.app.ui.hasStorageAccess
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+
+internal const val findAnyRootId = "findany"
+
+internal suspend fun fillDocumentResults(
+    limit: Int,
+    load: suspend (DocumentPageKey?, Int) -> List<FileEntryEntity>,
+    issue: suspend (FileEntryEntity) -> Boolean,
+) {
+    val pageSize = 128
+    val issuedPaths = HashSet<String>()
+    var after: DocumentPageKey? = null
+    repeat(16) {
+        val page = load(after, pageSize)
+        for (entry in page) {
+            if (entry.path !in issuedPaths && issue(entry)) {
+                issuedPaths.add(entry.path)
+                if (issuedPaths.size >= limit) return
+            }
+        }
+        if (page.size < pageSize) return
+        val last = page.last()
+        after = DocumentPageKey(last.lastModified, last.path)
+    }
+}
 
 class FindAnyDocumentsProvider : DocumentsProvider() {
     private val app get() = requireNotNull(context).applicationContext as FindAnyApp
     private val container get() = app.container
     private val ids by lazy { DocumentIds(container.storageRoot) }
+    private val grants by lazy { DocumentGrants(app) }
 
     override fun onCreate() = true
 
@@ -52,16 +79,19 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         val cursor = documentCursor(projection)
         if (documentId == rootId) {
             cursor.addDirectory(rootId, app.getString(R.string.app_name))
-        } else if (documentId.startsWith(DocumentIds.chatPrefix)) {
-            requireStorageAccess()
-            cursor.addChatFile(documentId, runBlocking(Dispatchers.IO) { indexedChatFile(documentId) })
+        } else if (documentId.startsWith(DocumentGrants.prefix)) {
+            val grant = resolveGrant(documentId)
+            runBlocking(Dispatchers.IO) {
+                withValidatedFile(grant) { file, _, _ -> cursor.addFile(documentId, file, grant.identity) }
+            }
         } else {
             val shortcut = Shortcut.entries.firstOrNull { it.id == documentId }
             if (shortcut != null) {
                 cursor.addDirectory(shortcut.id, app.getString(shortcut.label))
             } else {
                 requireStorageAccess()
-                val file = ids.resolve(documentId, ignoredPaths()) ?: throw FileNotFoundException("Document unavailable")
+                val file = ids.resolveDirectory(documentId, ignoredPaths())
+                    ?: throw FileNotFoundException("Document unavailable, select the file again")
                 cursor.addFile(documentId, file)
             }
         }
@@ -76,28 +106,25 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         val cursor = documentCursor(projection)
         if (parentDocumentId == rootId) {
             for (shortcut in Shortcut.entries) cursor.addDirectory(shortcut.id, app.getString(shortcut.label))
-            return indexedFiles(cursor, refresh = true, limit = recentLimit)
+            return indexedFiles(cursor, limit = recentLimit)
         }
         val shortcut = Shortcut.entries.firstOrNull { it.id == parentDocumentId }
         if (shortcut == Shortcut.Recent) return indexedFiles(cursor, limit = recentLimit)
         if (!hasStorageAccess(app)) return cursor
         val ignored = ignoredPaths()
-        val directory = if (shortcut == null) {
-            ids.resolve(parentDocumentId, ignored)?.takeIf(File::isDirectory)
-                ?: throw FileNotFoundException("Directory unavailable")
-        } else {
-            ids.resolve("${DocumentIds.pathPrefix}${shortcut.relative}", ignored)?.takeIf(File::isDirectory)
-                ?: return cursor
-        }
+        val directoryId = shortcut?.let { "${DocumentIds.directoryPrefix}${it.relative}" } ?: parentDocumentId
+        val directory = ids.resolveDirectory(directoryId, ignored)
+            ?: if (shortcut != null) return cursor else throw FileNotFoundException("Directory unavailable")
         try {
             val relative = container.storageRoot.canonicalFile.toPath().relativize(directory.toPath())
-            // Build child IDs from the configured root so they are stable even if the root has an alias.
+            // Build relative paths from the configured root even when the root has an alias.
             val indexedDirectory = container.storageRoot.toPath().resolve(relative)
             Files.newDirectoryStream(directory.toPath()).use { children ->
                 for (child in children) {
-                    val id = ids.idFor(indexedDirectory.resolve(child.fileName).toFile()) ?: continue
-                    val file = ids.resolve(id, ignored) ?: continue
-                    cursor.addFile(id, file)
+                    val childPath = ids.relativeFor(indexedDirectory.resolve(child.fileName).toFile()) ?: continue
+                    val file = ids.resolveLocal(childPath, ignored) ?: continue
+                    if (file.isDirectory) cursor.addFile("${DocumentIds.directoryPrefix}$childPath", file)
+                    else cursor.issueLocalFile(childPath, file)
                 }
             }
         } catch (_: IOException) {
@@ -110,7 +137,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
 
     override fun querySearchDocuments(rootId: String, query: String, projection: Array<out String>?): Cursor {
         checkRoot(rootId)
-        return indexedFiles(documentCursor(projection), query = query, refresh = true)
+        return indexedFiles(documentCursor(projection), query = query)
     }
 
     override fun querySearchDocuments(rootId: String, projection: Array<out String>?, queryArgs: Bundle): Cursor {
@@ -121,7 +148,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         }
         val query = queryArgs.getString(DocumentsContract.QUERY_ARG_DISPLAY_NAME).orEmpty()
         val mime = PickerMimeFilter.fromIntentType(null, queryArgs.getStringArray(DocumentsContract.QUERY_ARG_MIME_TYPES))
-        return indexedFiles(cursor, query = query, mime = mime, refresh = true)
+        return indexedFiles(cursor, query = query, mime = mime)
     }
 
     override fun queryRecentDocuments(rootId: String, projection: Array<out String>?): Cursor {
@@ -132,55 +159,67 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         requireReadOnlyDocumentMode(mode)
         signal?.throwIfCanceled()
-        requireStorageAccess()
-        val file = if (documentId.startsWith(DocumentIds.chatPrefix)) {
-            runBlocking(Dispatchers.IO) {
-                val entry = indexedChatFile(documentId)
-                container.shizukuRelay.copy(entry) { signal?.throwIfCanceled() }
-                    ?: throw FileNotFoundException("Chat file unavailable")
+        val grant = resolveGrant(documentId)
+        return runBlocking(Dispatchers.IO) {
+            if (!grant.shizuku) {
+                withValidatedFile(grant) { _, descriptor, _ ->
+                    signal?.throwIfCanceled()
+                    ParcelFileDescriptor.dup(descriptor.fileDescriptor)
+                }
+            } else {
+                container.relayCache.beginBatch(listOf(grant.identity.size)).use { batch ->
+                    val (copy, scope) = withValidatedFile(grant) { file, descriptor, scope ->
+                        val chatScope = requireNotNull(scope)
+                        val copy = container.shizukuRelay.copyFrom(
+                            file.toPath(), descriptor, grant.identity.size,
+                            validateSource = { grant.verify(documentIdentity(descriptor, file.path, shizuku = true)) },
+                            batch = batch,
+                        ) {
+                            signal?.throwIfCanceled()
+                            requireChatScope(chatScope)
+                        }
+                        copy to chatScope
+                    }
+                    batch.openForDelivery(checkAccess = {
+                        signal?.throwIfCanceled()
+                        requireStorageAccess()
+                        requireChatScope(scope)
+                    }) {
+                        openLocalDocument(copy)
+                    }
+                }
             }
-        } else ids.openableFile(documentId, ignoredPaths())
-        signal?.throwIfCanceled()
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
     }
 
     private fun indexedFiles(
         cursor: MatrixCursor,
         query: String = "",
         mime: PickerMimeFilter? = null,
-        refresh: Boolean = false,
         limit: Int = 200,
     ): Cursor {
         if (!hasStorageAccess(app)) return cursor
-        if (refresh) container.refreshChatDirectories()
+        cursor.setNotificationUri(app.contentResolver, container.safIndexUri)
+        container.requestIndexRefresh()
         try {
             runBlocking(Dispatchers.IO) {
-                if (refresh) container.indexManager.refreshCommonDirectories()
-                val repository = container.searchRepository
-                val extensions = mime?.let {
-                    val matches = repository.indexedExtensions().filter { mime.matches(it) }
-                    if (matches.isEmpty()) "" else matches.joinToString("/", prefix = "/", postfix = "/")
-                }
-                val ignored = ignoredPaths()
-                var count = 0
-                for (entry in repository.searchDocuments(query, extensions)) {
+                val includeShizuku = container.shizuku.searchScope != null
+                val extensions = mime?.indexedExtensionQuery(container.fileDao.indexedExtensions(includeShizuku))
+                val tokens = searchWords(query).take(5).toList()
+                val nonEmpty = query.isBlank()
+                fillDocumentResults(limit, load = { after, pageSize ->
+                    container.fileDao.documentPage(
+                        tokens.getOrNull(0), tokens.getOrNull(1), tokens.getOrNull(2), tokens.getOrNull(3),
+                        tokens.getOrNull(4), extensions, includeShizuku, after?.lastModified, after?.path, pageSize,
+                    )
+                }) { entry ->
                     if (entry.sourceType == SHIZUKU_SOURCE) {
-                        if (container.shizuku.searchScope?.filePath(entry.path) == null) continue
-                        if (query.isBlank() && entry.size <= 0L) continue
-                        val id = ids.chatIdFor(Paths.get(entry.path)) ?: continue
-                        cursor.addChatFile(id, entry)
-                        if (++count == limit) break
-                        continue
-                    }
-                    val indexedFile = File(entry.path)
-                    val id = ids.idFor(indexedFile) ?: continue
-                    val file = ids.resolve(id, ignored)?.takeIf(File::isFile)
-                    if (file != null) {
-                        if (query.isBlank() && file.length() <= 0L) continue
-                        cursor.addFile(id, file)
-                        if (++count == limit) break
-                    } else if (Files.notExists(indexedFile.toPath(), NOFOLLOW_LINKS)) {
-                        repository.removeMissingFile(entry)
+                        cursor.issueChatFile(entry.path, nonEmpty)
+                    } else {
+                        val relative = ids.relativeFor(File(entry.path)) ?: return@fillDocumentResults false
+                        val file = ids.resolveLocal(relative, ignoredPaths())?.takeIf(File::isFile)
+                            ?: return@fillDocumentResults false
+                        cursor.issueLocalFile(relative, file, nonEmpty)
                     }
                 }
             }
@@ -192,15 +231,86 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
         return cursor
     }
 
-    private fun ignoredPaths(): Set<Path> = container.indexManager.ignoredDirectories.value.mapTo(HashSet()) { Paths.get(it) }
+    private fun ignoredPaths(): Set<Path> = container.indexManager.ignoredDirectories.value.toIgnoredPaths()
 
-    private suspend fun indexedChatFile(id: String): FileEntryEntity {
-        val path = ids.chatPath(id) ?: throw FileNotFoundException("Invalid chat document ID")
-        return try {
-            container.searchRepository.indexedChatFile(path) ?: throw FileNotFoundException("Chat document unavailable")
-        } catch (_: SQLiteException) {
-            throw FileNotFoundException("Chat document unavailable")
+    private fun resolveGrant(id: String): DocumentGrant {
+        requireStorageAccess()
+        return grants.requireGrant(id).also {
+            if (it.shizuku && !container.relayCache.canRelay(it.identity.size)) throw unavailable()
         }
+    }
+
+    private suspend fun <T> withValidatedFile(
+        grant: DocumentGrant,
+        use: (File, ParcelFileDescriptor, ShizukuWhitelist?) -> T,
+    ): T = try {
+        val scope = if (grant.shizuku) container.shizuku.currentScope ?: throw unavailable() else null
+        val file = if (scope == null) {
+            ids.resolveLocal(grant.relativePath, ignoredPaths())?.takeIf(File::isFile)
+        } else {
+            ids.chatPath(grant.relativePath)?.takeIf { scope.filePath(it.toString()) != null }?.toFile()
+        } ?: throw unavailable()
+        val descriptor = if (scope == null) openLocalDocument(file) else openChatFile(file, scope)
+        descriptor.use {
+            val current = if (scope == null) localDocumentIdentity(it, file)
+            else documentIdentity(it, file.path, shizuku = true)
+            grant.verify(current)
+            requireStorageAccess()
+            if (scope != null) requireChatScope(scope)
+            else if (container.searchRepository.isIgnored(file, directory = false, ignoredPaths())) throw unavailable()
+            use(file, it, scope)
+        }
+    } catch (e: FileNotFoundException) {
+        throw e
+    } catch (e: IOException) {
+        throw unavailable().apply { initCause(e) }
+    } catch (e: DirectoryIteratorException) {
+        throw unavailable().apply { initCause(e) }
+    }
+
+    private suspend fun openChatFile(file: File, scope: ShizukuWhitelist): ParcelFileDescriptor {
+        requireChatScope(scope)
+        return container.shizuku.openRead(file.path, scope) ?: throw unavailable()
+    }
+
+    private fun requireChatScope(scope: ShizukuWhitelist) {
+        if (!container.shizuku.canAccess || container.shizuku.currentScope != scope) throw unavailable()
+    }
+
+    private fun unavailable() = FileNotFoundException("Document unavailable, select the file again")
+
+    private fun MatrixCursor.issueLocalFile(relative: String, file: File, nonEmpty: Boolean = false): Boolean = try {
+        val identity = openLocalDocument(file).use { localDocumentIdentity(it, file) }
+        issueFile(relative, file, false, identity, nonEmpty)
+    } catch (_: IOException) {
+        false
+    }
+
+    private suspend fun MatrixCursor.issueChatFile(path: String, nonEmpty: Boolean): Boolean {
+        val scope = container.shizuku.searchScope ?: return false
+        val file = scope.filePath(path)?.toFile() ?: return false
+        val relative = ids.relativeFor(file) ?: return false
+        return try {
+            val identity = openChatFile(file, scope).use { documentIdentity(it, file.path, shizuku = true) }
+            requireChatScope(scope)
+            issueFile(relative, file, true, identity, nonEmpty)
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private fun MatrixCursor.issueFile(
+        relative: String,
+        file: File,
+        shizuku: Boolean,
+        identity: DocumentFileIdentity,
+        nonEmpty: Boolean,
+    ): Boolean {
+        if (nonEmpty && identity.size <= 0L) return false
+        if (shizuku && !container.relayCache.canRelay(identity.size)) return false
+        if (!shizuku && container.searchRepository.isIgnored(file, directory = false, ignoredPaths())) return false
+        addFile(grants.issue(relative, shizuku, identity), file, identity)
+        return true
     }
 
     private fun requireStorageAccess() {
@@ -220,23 +330,13 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
             .add(Document.COLUMN_FLAGS, 0)
     }
 
-    private fun MatrixCursor.addFile(id: String, file: File) {
-        val directory = file.isDirectory
+    private fun MatrixCursor.addFile(id: String, file: File, identity: DocumentFileIdentity? = null) {
         newRow().add(Document.COLUMN_DOCUMENT_ID, id)
             .add(Document.COLUMN_DISPLAY_NAME, file.name)
-            .add(Document.COLUMN_MIME_TYPE, if (directory) Document.MIME_TYPE_DIR else fileMimeType(fileExtension(file.name)))
+            .add(Document.COLUMN_MIME_TYPE, if (identity == null) Document.MIME_TYPE_DIR else fileMimeType(fileExtension(file.name)))
             .add(Document.COLUMN_FLAGS, 0)
-            .add(Document.COLUMN_SIZE, if (directory) null else file.length())
-            .add(Document.COLUMN_LAST_MODIFIED, file.lastModified())
-    }
-
-    private fun MatrixCursor.addChatFile(id: String, entry: FileEntryEntity) {
-        newRow().add(Document.COLUMN_DOCUMENT_ID, id)
-            .add(Document.COLUMN_DISPLAY_NAME, entry.name)
-            .add(Document.COLUMN_MIME_TYPE, fileMimeType(entry.extension))
-            .add(Document.COLUMN_FLAGS, 0)
-            .add(Document.COLUMN_SIZE, entry.size)
-            .add(Document.COLUMN_LAST_MODIFIED, entry.lastModified)
+            .add(Document.COLUMN_SIZE, identity?.size)
+            .add(Document.COLUMN_LAST_MODIFIED, identity?.modifiedMillis ?: file.lastModified())
     }
 
     private enum class Shortcut(val id: String, @StringRes val label: Int, val relative: String? = null) {
@@ -247,7 +347,7 @@ class FindAnyDocumentsProvider : DocumentsProvider() {
     }
 
     private companion object {
-        const val rootId = "findany"
+        const val rootId = findAnyRootId
         const val recentLimit = 64
         val supportedSearchArgs = listOf(DocumentsContract.QUERY_ARG_DISPLAY_NAME, DocumentsContract.QUERY_ARG_MIME_TYPES)
         val rootColumns = arrayOf(

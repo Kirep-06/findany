@@ -1,6 +1,7 @@
 # 本地设计文档与 Agent 规范（不提交到 Git 历史）
 AGENTS.md
 docs/
+/.codex-last.txt
 
 # Gradle & Android 构建产物
 .gradle/

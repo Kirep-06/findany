@@ -48,10 +48,6 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             searchModel,
                             onBack = { settingsOpen = false },
-                            onOpenDirectory = { path ->
-                                searchModel.setQuery(path)
-                                settingsOpen = false
-                            },
                         )
                     } else {
                         SearchScreen(searchModel, onSettings = { settingsOpen = true })

@@ -1,6 +1,7 @@
 package com.findany.app.provider
 
 import com.findany.app.data.indexer.FileCategory
+import com.findany.app.data.indexer.fileExtension
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -84,6 +85,29 @@ class PickerMimeFilterTest {
         assertNull(filter.category { null })
         assertTrue(filter.matches("", ::mimeForExtension))
         assertFalse(filter.matches("pdf", ::mimeForExtension))
+    }
+
+    @Test
+    fun wildcardExtrasIntersectAnExactRequestAndDisjointTypesAllowNoFiles() {
+        val exact = checkNotNull(PickerMimeFilter.fromIntentType("image/png", arrayOf("image/*")))
+        assertEquals("/png/", exact.indexedExtensionQuery(listOf("jpg", "png"), ::mimeForExtension))
+        val disjoint = checkNotNull(PickerMimeFilter.fromIntentType("image/*", arrayOf("application/pdf")))
+        assertEquals("", disjoint.indexedExtensionQuery(listOf("png", "pdf"), ::mimeForExtension))
+    }
+
+    @Test
+    fun typescriptOverridesThePlatformMappingBeforeLookup() {
+        val platform: (String) -> String? = { error("TypeScript must skip the Android MIME map") }
+        for (name in listOf("app.ts", "types.d.ts", "Types.D.TS")) {
+            val extension = fileExtension(name)
+            assertEquals("text/typescript", fileMimeType(extension, platform))
+            val video = checkNotNull(PickerMimeFilter.fromIntentType("video/*"))
+            assertFalse(video.matches(extension))
+            val text = checkNotNull(PickerMimeFilter.fromIntentType("text/*"))
+            assertTrue(text.matches(extension))
+        }
+        assertEquals("video/mp2ts", fileMimeType("m2ts") { "video/mp2ts" })
+        assertEquals("application/octet-stream", fileMimeType("unknown") { null })
     }
 
     private fun mimeForExtension(extension: String): String = when (extension) {

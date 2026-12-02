@@ -4,6 +4,8 @@ import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.data.indexer.FileCategory
+import java.io.ByteArrayInputStream
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -84,5 +86,34 @@ class LocalThumbnailLoaderTest {
         assertEquals(16, LocalThumbnailLoader.sampleSize(100, 12_000))
         assertEquals(1, LocalThumbnailLoader.sampleSize(0, 100))
         assertEquals(1, LocalThumbnailLoader.sampleSize(100, -1))
+        assertEquals(4, LocalThumbnailLoader.sampleSize(1_537, 100))
+    }
+
+    @Test
+    fun usesTheOriginalSourceForPixelsAfterTheNameIsReplaced() = runBlocking {
+        var contentAtPath = byteArrayOf(17)
+        var opened = 0
+        var closed = 0
+        val result = decodeThumbnailSource(
+            open = {
+                opened++
+                object : ByteArrayInputStream(contentAtPath) {
+                    override fun close() { closed++ }
+                }
+            },
+            bounds = {
+                assertEquals(17, it.read())
+                contentAtPath = byteArrayOf(29)
+                12_000 to 100
+            },
+            decode = { source, sample ->
+                assertEquals(16, sample)
+                source.reset()
+                source.read()
+            },
+        )
+        assertEquals(17, result)
+        assertEquals(1, opened)
+        assertEquals(1, closed)
     }
 }

@@ -56,12 +56,11 @@ import kotlinx.coroutines.launch
 internal fun DirectoryPickerSheet(
     title: String,
     model: SearchViewModel,
-    allowRoot: Boolean,
     onDismiss: () -> Unit,
     onConfirm: suspend (File) -> Boolean,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var currentPath by remember { mutableStateOf("/") }
+    var selection by remember { mutableStateOf<File?>(null) }
     var currentDir by remember { mutableStateOf<File?>(null) }
     var children by remember { mutableStateOf<List<File>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -69,10 +68,10 @@ internal fun DirectoryPickerSheet(
     var errorMessage by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(currentPath) {
+    LaunchedEffect(selection) {
         loading = true
         errorMessage = null
-        val loaded = model.listSubdirectories(currentPath)
+        val loaded = model.listSubdirectories(selection)
         currentDir = loaded?.first
         children = loaded?.second.orEmpty()
         loading = false
@@ -81,7 +80,8 @@ internal fun DirectoryPickerSheet(
     val relative = currentDir?.let { model.relativePath(it.path) } ?: "/"
     val isRoot = relative == "/"
     val parent = currentDir?.parentFile?.takeIf { !isRoot }
-    val canConfirm = currentDir != null && (allowRoot || !isRoot) && !saving && !loading
+    val canConfirm = currentDir != null && (selection == null || selection == currentDir) &&
+        !isRoot && !saving && !loading
 
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -109,7 +109,7 @@ internal fun DirectoryPickerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (parent != null) {
-                        IconButton(onClick = { currentPath = parent.path }) {
+                        IconButton(onClick = { selection = parent }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.search_parent))
                         }
                     } else {
@@ -151,7 +151,7 @@ internal fun DirectoryPickerSheet(
                         itemsIndexed(children, key = { _, dir -> dir.path }) { index, dir ->
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .clickable { currentPath = dir.path }
+                                    .clickable { selection = dir }
                                     .heightIn(min = 54.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -182,7 +182,7 @@ internal fun DirectoryPickerSheet(
                     }
                 }
             }
-            if (!allowRoot && isRoot) {
+            if (isRoot) {
                 Text(
                     stringResource(R.string.directory_picker_select_subfolder),
                     style = MaterialTheme.typography.bodySmall,

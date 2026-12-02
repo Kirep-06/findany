@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -47,13 +48,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.findany.app.FindAnyApp
 import com.findany.app.R
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.SHIZUKU_SOURCE
+import com.findany.app.data.indexer.fileExtension
+import com.findany.app.data.shizuku.RelayQuotaException
 import com.findany.app.provider.fileMimeType
 import com.findany.app.ui.SearchViewModel
+import com.findany.app.ui.messageRes
 import com.findany.app.ui.theme.InsetIcon
 import com.findany.app.ui.theme.SoftSheetShape
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -184,15 +193,38 @@ internal suspend fun launchFileIntent(
     entry: FileEntryEntity,
     share: Boolean,
 ) {
-    val uri = model.uriForAction(context, entry)
+    try {
+        if (entry.sourceType == SHIZUKU_SOURCE) {
+            val cache = (context.applicationContext as FindAnyApp).container.relayCache
+            withContext(Dispatchers.IO) {
+                // The relay adjusts this reservation to the size of the open file.
+                cache.beginBatch(listOf(0L)).use { batch ->
+                    val uri = model.uriForAction(context, entry, batch)
+                    withContext(Dispatchers.Main.immediate) {
+                        ensureActive()
+                        if (deliverFileIntent(context, entry, share, uri)) batch.commit()
+                    }
+                }
+            }
+        } else {
+            deliverFileIntent(context, entry, share, model.uriForAction(context, entry))
+        }
+    } catch (error: RelayQuotaException) {
+        Toast.makeText(context, error.messageRes(), Toast.LENGTH_SHORT).show()
+    } catch (_: IOException) {
+        Toast.makeText(context, R.string.shizuku_file_unavailable, Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun deliverFileIntent(context: Context, entry: FileEntryEntity, share: Boolean, uri: Uri?): Boolean {
     if (uri == null) {
         val message = if (entry.sourceType == SHIZUKU_SOURCE) R.string.shizuku_file_unavailable
         else R.string.file_unavailable
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        return
+        return false
     }
 
-    val type = fileMimeType(entry.extension)
+    val type = fileMimeType(fileExtension(uri.lastPathSegment.orEmpty()))
     val intent = if (share) {
         Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
     } else {
@@ -201,11 +233,14 @@ internal suspend fun launchFileIntent(
         clipData = ClipData.newRawUri(entry.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    try {
+    return try {
         context.startActivity(if (share) Intent.createChooser(intent, null) else intent)
+        true
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, R.string.file_handler_unavailable, Toast.LENGTH_SHORT).show()
+        false
     } catch (_: SecurityException) {
         Toast.makeText(context, R.string.file_handler_unavailable, Toast.LENGTH_SHORT).show()
+        false
     }
 }

@@ -3,29 +3,29 @@ package com.findany.app.data.repository
 import android.content.Context
 import android.net.Uri
 import com.findany.app.data.db.AppDatabase
-import com.findany.app.data.db.BookmarkEntity
 import com.findany.app.data.db.FileEntryEntity
 import com.findany.app.data.db.LOCAL_SOURCE
 import com.findany.app.data.db.SHIZUKU_SOURCE
 import com.findany.app.data.indexer.FileCategory
 import com.findany.app.data.indexer.fileExtension
+import com.findany.app.data.indexer.toIgnoredPaths
 import com.findany.app.data.search.ParsedSearchQuery
 import com.findany.app.data.search.SearchOptions
-import com.findany.app.data.search.searchWords
 import com.findany.app.data.shizuku.ShizukuClient
 import com.findany.app.data.shizuku.ShizukuFileRelay
+import com.findany.app.data.shizuku.ShizukuRelayCache
 import com.findany.app.data.shizuku.ShizukuWhitelist
 import com.findany.app.provider.SafeUriHelper
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
@@ -40,6 +40,7 @@ internal class FileSearchRepository(
     private val chat: ShizukuClient,
     private val whitelist: ShizukuWhitelist,
     private val relay: ShizukuFileRelay,
+    private val ignoredDirectories: StateFlow<Set<String>>,
 ) {
     private val paths = StoragePaths(root)
     private val safeUris = SafeUriHelper(root)
@@ -48,7 +49,6 @@ internal class FileSearchRepository(
     val indexChanges = database.invalidationTracker.createFlow("file_entries").combine(chat.searchScopeChanges) { _, _ -> Unit }
     val fileCount = dao.observeFileCount()
     val appDirectoryIndexed = dao.observeAppDirectoryIndex()
-    val bookmarks = dao.observeBookmarks()
 
     suspend fun searchNames(parsed: ParsedSearchQuery, options: SearchOptions, extensions: String?): List<FileEntryEntity> {
         val scope = chat.searchScope
@@ -58,33 +58,33 @@ internal class FileSearchRepository(
         } else entries
     }
 
-    suspend fun searchDocuments(query: String, extensions: String? = null) =
-        searchNames(ParsedSearchQuery(includeTokens = searchWords(query).take(5).toList()), SearchOptions(), extensions)
-
     suspend fun indexedExtensions(): List<String> {
         val scope = chat.searchScope
         val extensions = dao.indexedExtensions(scope != null)
         return if (scope != null && scope != chat.searchScope) dao.indexedExtensions(false) else extensions
     }
 
-    suspend fun indexedChatFile(path: Path): FileEntryEntity? {
-        val scope = chat.searchScope ?: return null
-        if (scope.rootFor(path) == null) return null
-        return dao.entryByPath(path.toString(), SHIZUKU_SOURCE)?.takeIf { !it.isDir && scope == chat.searchScope }
-    }
+    suspend fun resolveSelectedDirectory(file: File): File? =
+        withContext(Dispatchers.IO) { paths.resolveSelectedDirectory(file) }
 
-    suspend fun resolveDirectory(input: String): File? = withContext(Dispatchers.IO) {
-        val chatPath = whitelist.pathForInput(input)
-        if (chatPath != null) {
-            val scope = chat.searchScope ?: return@withContext null
-            if (scope.rootFor(chatPath, isDirectory = true) == null) return@withContext null
-            val entry = dao.entryByPath(chatPath.toString(), SHIZUKU_SOURCE)
-            return@withContext chatPath.toFile().takeIf { entry?.isDir == true && scope == chat.searchScope }
-        }
-        paths.resolveInput(input)?.takeIf { !whitelist.isAppData(it.toPath()) && it.isDirectory }
-    }
+    fun isIgnored(entry: FileEntryEntity, ignored: Set<Path>): Boolean =
+        if (entry.sourceType == LOCAL_SOURCE) isIgnored(File(entry.path), entry.isDir, ignored)
+        else isUserIgnored(File(entry.path), ignored)
 
-    suspend fun removeMissingFile(entry: FileEntryEntity) {
+    fun isIgnored(file: File, directory: Boolean, ignored: Set<Path>): Boolean =
+        paths.isIgnored(file, directory, ignored)
+
+    fun isIgnoredDirectory(file: File, ignored: Set<Path>): Boolean =
+        if (whitelist.isAppData(file.toPath())) isUserIgnored(file, ignored)
+        else isIgnored(file, directory = true, ignored)
+
+    private fun isUserIgnored(file: File, ignored: Set<Path>): Boolean =
+        ignored.isNotEmpty() && paths.relativeSegments(file)?.let { relative -> ignored.any(relative::startsWith) } == true
+
+    fun isCurrentlyIgnored(entry: FileEntryEntity): Boolean =
+        isIgnored(entry, ignoredDirectories.value.toIgnoredPaths())
+
+    private suspend fun removeMissingFile(entry: FileEntryEntity) {
         dao.removeFile(entry.path, entry.sourceType, entry.lastModified, entry.size)
     }
 
@@ -92,25 +92,37 @@ internal class FileSearchRepository(
         input: String,
         options: SearchOptions,
         matchesExtension: ((String) -> Boolean)?,
+        allowTrim: Boolean,
     ): PathResult? =
         withContext(Dispatchers.IO) {
             fun matches(entry: FileEntryEntity) = options.matchesPathEntry(entry, matchesExtension)
             val order = options.pathOrder()
 
-            val chatPath = whitelist.pathForInput(input)
-            if (chatPath != null) {
-                val scope = chat.searchScope ?: return@withContext null
-                val entry = dao.entryByPath(chatPath.toString(), SHIZUKU_SOURCE) ?: return@withContext null
-                if (scope.rootFor(chatPath, entry.isDir) == null || scope != chat.searchScope) return@withContext null
+            val scope = chat.searchScope
+            val (file, chatEntry) = resolvePathText(input, allowTrim) { candidate ->
+                val chatPath = whitelist.pathForInput(candidate)
+                if (chatPath == null) {
+                    paths.resolveInput(candidate)?.takeIf(File::exists)?.let { it to null }
+                } else if (scope != null) {
+                    dao.entryByPath(chatPath.toString(), SHIZUKU_SOURCE)?.let { chatPath.toFile() to it }
+                } else null
+            } ?: return@withContext null
+
+            val ignored = ignoredDirectories.value.toIgnoredPaths()
+            if (chatEntry != null) {
+                val entry = chatEntry
+                if (scope?.rootFor(file.toPath(), entry.isDir) == null ||
+                    scope != chat.searchScope || isIgnored(entry, ignored)
+                ) return@withContext null
                 if (!entry.isDir) return@withContext PathResult(listOf(entry).filter(::matches))
                 val entries = if (matches(entry)) {
-                    dao.indexedChildren(entry.path, SHIZUKU_SOURCE).filter(::matches).sortedWith(order)
+                    dao.indexedChildren(entry.path, SHIZUKU_SOURCE)
+                        .filter { !isIgnored(it, ignored) && matches(it) }.sortedWith(order)
                 } else emptyList()
                 if (scope != chat.searchScope) return@withContext null
-                return@withContext PathResult(entries, directory = chatPath.toFile())
+                return@withContext PathResult(entries, directory = file)
             }
-            val file = paths.resolveInput(input) ?: return@withContext null
-            val entry = readEntry(file.toPath()) ?: return@withContext null
+            val entry = readEntry(file, ignored) ?: return@withContext null
             if (!entry.isDir) {
                 return@withContext PathResult(listOf(entry).filter(::matches))
             }
@@ -121,7 +133,8 @@ internal class FileSearchRepository(
                 Files.newDirectoryStream(file.toPath()).use { children ->
                     for (child in children) {
                         context.ensureActive()
-                        val item = readEntry(child) ?: continue
+                        if (Files.isSymbolicLink(child)) continue
+                        val item = readEntry(child.toFile(), ignored) ?: continue
                         if (matches(item)) add(item)
                     }
                 }
@@ -129,18 +142,16 @@ internal class FileSearchRepository(
             PathResult(entries.sortedWith(order), directory = file)
         }
 
-    suspend fun listSubdirectories(input: String): Pair<File, List<File>>? = withContext(Dispatchers.IO) {
-        val target = if (input.isBlank()) paths.resolveInput("/") else paths.resolveInput(input)
-        val directory = target?.takeIf { !whitelist.isAppData(it.toPath()) && it.isDirectory }
+    suspend fun listSubdirectories(selection: File?): Pair<File, List<File>>? = withContext(Dispatchers.IO) {
+        val directory = (selection?.let { paths.resolveSelectedDirectory(it) }
+            ?: if (selection == null) paths.resolveInput("/") else null)
             ?: return@withContext null
         val context = coroutineContext
         val children = buildList {
             Files.newDirectoryStream(directory.toPath()).use { stream ->
                 for (child in stream) {
                     context.ensureActive()
-                    val name = child.fileName?.toString() ?: continue
-                    if (name.startsWith('.')) continue
-                    if (whitelist.isAppData(child)) continue
+                    if (paths.isIgnored(child.toFile(), directory = true, emptySet())) continue
                     val attrs = try {
                         Files.readAttributes(child, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
                     } catch (_: IOException) {
@@ -155,13 +166,16 @@ internal class FileSearchRepository(
         directory to children
     }
 
-    suspend fun setBookmark(directory: File, name: String, saved: Boolean) {
-        if (saved) dao.saveBookmark(BookmarkEntity(directory.path, name))
-        else dao.removeBookmark(directory.path)
-    }
-
-    suspend fun uriForAction(context: Context, entry: FileEntryEntity): Uri? = withContext(Dispatchers.IO) {
-        val uri = safeUris.uriForEntry(context, entry) { relay.copy(it) }
+    suspend fun uriForAction(
+        context: Context,
+        entry: FileEntryEntity,
+        batch: ShizukuRelayCache.Batch? = null,
+    ): Uri? = withContext(Dispatchers.IO) {
+        if (isCurrentlyIgnored(entry)) return@withContext null
+        val uri = safeUris.uriForEntry(context, entry, allowLocal = {
+            !paths.isIgnored(it, directory = false, ignoredDirectories.value.toIgnoredPaths())
+        }) { file -> batch?.let { relay.copy(file, it) } }
+        if (isCurrentlyIgnored(entry)) return@withContext null
         if (uri == null && entry.sourceType == LOCAL_SOURCE) {
             val file = paths.resolveFile(entry.path) ?: return@withContext null
             if (Files.notExists(file.toPath())) removeMissingFile(entry)
@@ -171,14 +185,9 @@ internal class FileSearchRepository(
 
     fun relativePath(path: String): String = paths.relativePath(path)
 
-    private fun readEntry(path: Path): FileEntryEntity? {
-        if (whitelist.isAppData(path)) return null
-        val attributes = try {
-            Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
-            return null
-        }
-        if (!attributes.isDirectory && !attributes.isRegularFile) return null
+    private fun readEntry(file: File, ignored: Set<Path>): FileEntryEntity? {
+        val (resolved, attributes) = paths.readSearchItem(file, ignored) ?: return null
+        val path = resolved.toPath()
         val name = path.fileName.toString()
         val extension = if (attributes.isDirectory) "" else fileExtension(name)
         return FileEntryEntity(

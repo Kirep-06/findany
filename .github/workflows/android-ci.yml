@@ -20,6 +20,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify protected paths are untracked
+        run: |
+          tracked=$(git ls-files -- '.codex-last.txt' ':(glob)**/AGENTS.md' ':(glob)**/docs/**' \
+            ':(glob)**/keystore.properties' ':(glob)**/*.jks')
+          if [[ -n "$tracked" ]]; then
+            echo "ERROR: Protected paths are tracked by Git:"
+            printf '%s\n' "$tracked"
+            exit 1
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -37,17 +47,8 @@ jobs:
 
       - name: Verify zero network permissions (Hard Rule)
         run: |
-          set -e
-          TARGETS=$(find app -name "AndroidManifest.xml" \( -path "*/src/main/*" -o -path "*/merged_manifest/*" \))
-          if [ -z "$TARGETS" ]; then
-            echo "ERROR: AndroidManifest.xml not found."
-            exit 1
-          fi
-          if grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)" $TARGETS; then
-            echo "ERROR: Forbidden network permission detected! FindAny must remain strictly offline."
-            exit 1
-          fi
-          echo "OK: Verified zero INTERNET / ACCESS_NETWORK_STATE permissions."
+          bash scripts/test-verify-android-apk.sh
+          bash scripts/verify-android-apk.sh debug
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -101,15 +102,8 @@ jobs:
       - name: Assemble signed Release APK
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Verify Release APK zero network permissions
-        run: |
-          set -e
-          TARGETS=$(find app -name "AndroidManifest.xml" \( -path "*/src/main/*" -o -path "*/merged_manifest/*" \))
-          if grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)" $TARGETS; then
-            echo "ERROR: Forbidden network permission detected in Release build!"
-            exit 1
-          fi
-          echo "OK: Verified zero network permissions in Release build."
+      - name: Verify signed Release APK permissions and size
+        run: bash scripts/verify-android-apk.sh release
 
       - name: Prepare Release assets & SHA-256 checksum
         run: |

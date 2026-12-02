@@ -17,11 +17,9 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,8 +30,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 
 internal enum class ShizukuStatus { NotInstalled, NotRunning, Unauthorized, Ready }
-
-internal data class ChatFile(val path: String, val size: Long, val lastModified: Long, val isDir: Boolean)
 
 internal class ShizukuClient(
     private val context: Context,
@@ -74,7 +70,7 @@ internal class ShizukuClient(
     }
 
     private val args = Shizuku.UserServiceArgs(ComponentName(context, ChatDirectoryService::class.java))
-        .processNameSuffix("chat_index").daemon(false).version(2)
+        .processNameSuffix("chat_index").daemon(false).version(4)
     // Only the main dispatcher accesses the connection and its callbacks.
     private var connection: Connection? = null
 
@@ -133,29 +129,31 @@ internal class ShizukuClient(
         }
     }
 
-    suspend fun scan(root: Path, whitelist: ShizukuWhitelist): List<ChatFile> {
+    suspend fun scan(
+        root: Path,
+        whitelist: ShizukuWhitelist,
+        onBatch: suspend (List<ChatFile>) -> Unit,
+    ): ChatScanResult {
         val roots = if (whitelist.scanAllAppData) emptyList()
         else listOf(storageRoot.toPath().relativize(root).joinToString("/"))
         val stream = call { it.scan(whitelist.scanAllAppData, roots, whitelist.ignoredDirectories.toList()) }
             ?: throw IOException("App directory service unavailable")
-        val jobContext = coroutineContext
-        return DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(stream).buffered()).use { input ->
-            buildList {
-                while (input.readBoolean()) {
-                    jobContext.ensureActive()
-                    if (!canAccess || currentScope != whitelist) throw IOException("App directory scan scope changed")
-                    val path = input.readUTF()
-                    val size = input.readLong()
-                    val modified = input.readLong()
-                    val directory = input.readBoolean()
-                    val entry = whitelist.indexedPath(path, directory)
-                    if (entry == null || !entry.startsWith(root) || size < 0) {
-                        throw IOException("Invalid app file metadata")
-                    }
-                    add(ChatFile(path, size, modified, directory))
+        return readChatScan(
+            DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(stream).buffered()),
+            stream::close,
+            validate = { file ->
+                val path = whitelist.indexedPath(file.path, file.isDir)
+                if (path == null || !path.startsWith(root) || file.size < 0) {
+                    throw IOException("Invalid app file metadata")
                 }
-            }
-        }
+            },
+            validateUnverified = { path ->
+                if (path == root.toString()) root
+                else whitelist.indexedPath(path, isDirectory = true)?.takeIf { it.startsWith(root) }
+                    ?: throw IOException("Invalid unverified app directory")
+            },
+            onBatch = onBatch,
+        )
     }
 
     suspend fun openRead(path: String, scope: ShizukuWhitelist): ParcelFileDescriptor? {

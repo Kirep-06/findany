@@ -38,6 +38,9 @@ internal class IndexPreferences(context: Context) {
     val appliedIgnoredDirectories get() = readPaths("applied_ignored_directories")
     val hasPinyinIndex get() = prefs.getBoolean("pinyin_index_v1", false)
     val hasCorrectedTsCategories get() = prefs.getBoolean(TS_CATEGORIES_CORRECTED, false)
+    var metadataCursor: String
+        get() = prefs.getString("metadata_cursor", "").orEmpty()
+        set(value) { prefs.edit { putString("metadata_cursor", value) } }
 
     fun setShizukuEnabled(enabled: Boolean) {
         prefs.edit { putBoolean("shizuku_enabled", enabled) }

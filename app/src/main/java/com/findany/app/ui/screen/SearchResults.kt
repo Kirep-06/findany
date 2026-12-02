@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
@@ -28,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -42,11 +42,10 @@ import com.findany.app.data.indexer.PinyinConverter
 import com.findany.app.ui.theme.SoftCard
 
 @Composable
-internal fun DirectoryHeader(path: String, saved: Boolean, onParent: (() -> Unit)?, onBookmark: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+internal fun DirectoryHeader(path: String, onParent: (() -> Unit)?) {
     SoftCard(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.padding(horizontal = 4.dp),
+            Modifier.heightIn(min = 48.dp).padding(start = 4.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onParent != null) {
@@ -56,19 +55,11 @@ internal fun DirectoryHeader(path: String, saved: Boolean, onParent: (() -> Unit
             }
             Text(
                 if (path == "/") stringResource(R.string.search_storage_root) else path,
-                Modifier.weight(1f).padding(start = if (onParent == null) 12.dp else 0.dp),
+                Modifier.weight(1f).padding(start = if (onParent == null) 12.dp else 0.dp, top = 8.dp, bottom = 8.dp),
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            IconButton(onClick = onBookmark) {
-                val label = if (saved) R.string.search_remove_bookmark else R.string.search_add_bookmark
-                Icon(
-                    painterResource(if (saved) R.drawable.ic_star_filled else R.drawable.ic_star_outline),
-                    stringResource(label),
-                    tint = if (saved) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                )
-            }
         }
     }
 }

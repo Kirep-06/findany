@@ -8,18 +8,16 @@ import android.os.UserHandle
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import androidx.annotation.Keep
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.AccessDeniedException
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.Executors
 import kotlin.system.exitProcess
 
@@ -35,14 +33,32 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
     ): ParcelFileDescriptor {
         requireAppCaller()
         val whitelist = whitelist(scanAllAppData, relativeRoots, ignoredDirectories)
+        val root = whitelist.roots.singleOrNull()?.takeIf(whitelist::shouldWalkRoot)
+            ?: throw IllegalArgumentException("Expected one app directory scan root")
         val (reader, writer) = ParcelFileDescriptor.createPipe()
         scanner.execute {
             try {
                 DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(writer).buffered()).use { output ->
-                    for (root in whitelist.roots) {
-                        if (whitelist.shouldWalkRoot(root)) walk(root, whitelist, output)
+                    // A pipe writer polls as an error when the last reader closes, even if
+                    // traversal has not emitted anything and no write has been attempted.
+                    val peer = arrayOf(StructPollfd().apply { fd = writer.fileDescriptor })
+                    fun checkReader() {
+                        try {
+                            if (Os.poll(peer, 0) != 0) throw IOException("Chat scan reader closed")
+                        } catch (exception: ErrnoException) {
+                            throw IOException("Cannot inspect chat scan pipe", exception)
+                        }
                     }
-                    output.writeBoolean(false)
+
+                    checkReader()
+                    if (!Files.isDirectory(Paths.get(ShizukuWhitelist.ownerStorage))) {
+                        throw IOException("Owner storage is unavailable")
+                    }
+                    val result = walkChatDirectory(root, whitelist, ::checkReader, { directory, visit ->
+                        withVerifiedDirectory(directory, whitelist, visit)
+                    }, output::writeChatFile)
+                    checkReader()
+                    output.writeChatScanResult(result)
                 }
             } catch (_: IOException) {
                 // EOF without the completion marker leaves the previous index intact.
@@ -87,73 +103,35 @@ class ChatDirectoryService(context: Context) : IChatDirectoryService.Stub() {
         ) throw SecurityException("Invalid chat directory caller")
     }
 
-    private fun walk(root: Path, whitelist: ShizukuWhitelist, output: DataOutputStream) {
-        val pending = ArrayDeque<Path>()
-        pending.add(root)
-        while (pending.isNotEmpty()) {
-            val directory = pending.removeLast()
-            val descriptor = try {
-                if (!isCanonical(directory, whitelist)) continue
-                openVerified(directory, directory.toString(), directory = true) ?: continue
-            } catch (exception: AccessDeniedException) {
-                if (!whitelist.scanAllAppData || directory == root) throw exception
-                continue
+    private fun withVerifiedDirectory(directory: Path, whitelist: ShizukuWhitelist, visit: (Path) -> Unit) {
+        if (!whitelist.isCanonical(directory)) throw AccessDeniedException(directory.toString())
+        val descriptor = openVerified(directory, directory.toString(), directory = true, reportMissing = true)
+            ?: throw AccessDeniedException(directory.toString())
+        descriptor.use {
+            // A pinned parent keeps enumeration confined if its original name is replaced.
+            try {
+                visit(Paths.get("${descriptorPath(it)}/."))
+            } catch (_: NoSuchFileException) {
+                // A vanished descriptor anchor does not establish that the original path is absent.
+                throw AccessDeniedException(directory.toString())
             }
-            descriptor.use {
-                val anchor = Paths.get("${descriptorPath(it)}/.")
-                // A pinned parent keeps directory enumeration confined even if its original name is replaced.
-                Files.walkFileTree(anchor, emptySet(), 1, object : SimpleFileVisitor<Path>() {
-                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        if (directory != whitelist.appData) writeEntry(output, directory, attrs)
-                        return FileVisitResult.CONTINUE
-                    }
-
-                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        val child = directory.resolve(file.fileName)
-                        val allowed = whitelist.rootFor(child, attrs.isDirectory) == root
-                        if (allowed && attrs.isDirectory) pending.add(child)
-                        else if (allowed && attrs.isRegularFile && isCanonical(child, whitelist)) {
-                            writeEntry(output, child, attrs)
-                        }
-                        return FileVisitResult.CONTINUE
-                    }
-
-                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                        if (file != anchor && (exc is NoSuchFileException ||
-                                (whitelist.scanAllAppData && exc is AccessDeniedException))
-                        ) return FileVisitResult.CONTINUE
-                        throw exc
-                    }
-                })
-                if (!pointsTo(it, directory)) throw IOException("Chat directory moved during scan")
-            }
+            if (!pointsTo(it, directory)) throw IOException("Chat directory moved during scan")
         }
     }
 
-    private fun writeEntry(output: DataOutputStream, path: Path, attrs: BasicFileAttributes) {
-        output.writeBoolean(true)
-        output.writeUTF(path.toString())
-        output.writeLong(if (attrs.isDirectory) 0L else attrs.size())
-        output.writeLong(attrs.lastModifiedTime().toMillis())
-        output.writeBoolean(attrs.isDirectory)
-    }
-
-    private fun isCanonical(path: Path, whitelist: ShizukuWhitelist): Boolean = try {
-        whitelist.isCanonical(path)
-    } catch (_: NoSuchFileException) {
-        false
-    } catch (exception: AccessDeniedException) {
-        if (!whitelist.scanAllAppData || path == whitelist.appData) throw exception
-        false
-    }
-
-    private fun openVerified(expected: Path, path: String, directory: Boolean): ParcelFileDescriptor? {
+    private fun openVerified(
+        expected: Path,
+        path: String,
+        directory: Boolean,
+        reportMissing: Boolean = false,
+    ): ParcelFileDescriptor? {
         val flags = OsConstants.O_RDONLY or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK
         val fd = try {
             Os.open(path, flags, 0)
         } catch (exception: ErrnoException) {
             when (exception.errno) {
-                OsConstants.ENOENT, OsConstants.ENOTDIR, OsConstants.ELOOP -> return null
+                OsConstants.ENOENT -> if (reportMissing) throw NoSuchFileException(path) else return null
+                OsConstants.ENOTDIR, OsConstants.ELOOP -> return null
                 OsConstants.EACCES, OsConstants.EPERM -> throw AccessDeniedException(path)
             }
             throw IOException("Cannot open chat content", exception)

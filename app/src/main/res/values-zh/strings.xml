@@ -32,6 +32,10 @@
     <string name="picker_single">单选</string>
     <string name="picker_multiple">可多选</string>
     <string name="picker_cancel">取消选择</string>
+    <string name="picker_selection_limit">最多可选 %1$d 个文件。</string>
+    <string name="picker_payload_limit">所选文件超出传输上限，请减少文件数量或选择路径较短的文件。</string>
+    <string name="picker_mime_mismatch">部分文件不符合调用应用要求的类型。</string>
+    <string name="picker_delivery_failed">无法发送所选文件。</string>
     <plurals name="picker_confirm">
         <item quantity="other">确定（已选 %1$d 个）</item>
     </plurals>
@@ -39,9 +43,6 @@
     <string name="search_paste">粘贴路径</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_paste_invalid">剪贴板中没有存储路径。</string>
-    <string name="search_add_bookmark">添加收藏</string>
-    <string name="search_remove_bookmark">取消收藏</string>
-    <string name="search_bookmark_failed">无法更新收藏目录。</string>
     <string name="directory_picker_empty">此目录下没有子文件夹</string>
     <string name="directory_picker_select_subfolder">请进入要忽略的子文件夹，不能忽略整个内部存储。</string>
     <string name="directory_picker_confirm">选择此目录</string>
@@ -80,13 +81,10 @@
     <string name="settings_last_scan">上次扫描</string>
     <string name="settings_never_scanned">尚未完成扫描</string>
     <string name="settings_rebuild">立即刷新索引</string>
-    <string name="settings_bookmarks">收藏目录</string>
-    <string name="settings_bookmarks_desc">收藏常用目录，点击即可在搜索页浏览。</string>
     <string name="settings_ignored">忽略目录</string>
     <string name="settings_ignored_desc">忽略的目录及其子目录不会进入索引，也不会出现在搜索结果中，可用于屏蔽缓存或杂乱文件夹。</string>
     <string name="settings_add_ignored">添加忽略目录</string>
     <string name="settings_remove_ignored">取消忽略 %1$s</string>
-    <string name="settings_remove_bookmark">移除收藏 %1$s</string>
     <string name="settings_invalid_directory">无法添加此目录。</string>
     <string name="settings_shizuku">应用专属目录（Android/data）</string>
     <string name="settings_shizuku_toggle">索引应用专属目录（需 Shizuku）</string>
@@ -112,7 +110,10 @@
     <string name="shizuku_install_guide">安装 Shizuku 13 或更新版本，即可搜索应用专属目录中的文件。</string>
     <string name="shizuku_start_guide">打开 Shizuku 13 或更新版本，按其中的提示启动服务。</string>
     <string name="shizuku_permission_guide">开启索引后授权 FindAny，也可在 Shizuku 内管理授权。</string>
-    <string name="shizuku_offline_guide">FindAny 在本机读取选定的应用目录，中转副本保留最多 24 小时。</string>
+    <string name="shizuku_offline_guide">FindAny 在本机读取选定的应用目录。中转副本的访问有效期最长为 24 小时，过期副本在应用启动或缓存维护时自动清理。</string>
+    <string name="shizuku_relay_file_limit">有文件超过 128 MiB 的单文件中转上限。</string>
+    <string name="shizuku_relay_batch_limit">本次选择的中转副本超过 256 MiB 的单批上限。</string>
+    <string name="shizuku_relay_cache_full">中转缓存剩余空间不足。</string>
     <string name="shizuku_grant">请求授权</string>
     <string name="shizuku_open_store">应用商店</string>
     <string name="shizuku_open_website">官方下载</string>
